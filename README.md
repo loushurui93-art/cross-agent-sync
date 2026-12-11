@@ -1,15 +1,15 @@
 # Cross-Agent Sync
 
-**Local-first shared workspace for AI coding agents — 一个项目，一份所有 Agent 共享的上下文。**
+**Local-first shared workspace for AI coding agents — one project, one shared context across every agent.**
 
-[中文说明](README.zh-CN.md) · [PRD](docs/PRD.md) · [架构](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md)
+[中文说明](README.zh-CN.md) · [PRD](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
 
-同时用 ZCode 和 Codex（后续支持更多 Agent）开发同一个项目时，每个工具各有一套会话、规则和上下文，切换就要重新解释一切。Cross-Agent Sync 在项目里维护一个独立于厂商的 `.agent-sync/` 共享上下文目录（Markdown，人可读、可进 Git），并通过本地 MCP Server 让每个 Agent 都能读取与更新项目知识、任务和交接记录——**Codex 里做完的事，ZCode 接着干**。
+When working on the same project across ZCode, Codex, and Claude Code, each tool keeps its own sessions, rules, and memory — switching tools forces you to re-explain everything. Cross-Agent Sync maintains a vendor-neutral `.agent-sync/` shared context folder inside your repository (human-readable Markdown, Git-friendly) and exposes a local MCP server so every agent can read and update project knowledge, tasks, decisions, and handoffs — **finish a step in Codex, pick it right up in ZCode or Claude Code**.
 
-- 🧠 **Context Sync**：overview / architecture / development-state / rules / decisions / handoffs
-- 🔍 **Conversation 导入**：把 ZCode 与 Codex 的本地会话导入统一索引，全文搜索（只读源，绝不写回）
-- 📁 **Project 变化**：文件增删改事件 + Git 只读状态
-- 🔒 **Local-first**：数据在本机；修改任何 Agent 配置前先备份、可恢复；导入内容视为不可信数据
+- **Context Sync**: overview / architecture / development-state / rules / decisions / handoffs
+- **Conversation Import**: read-only import of local sessions from ZCode, Codex, and Claude Code into a unified FTS5 search index (source data is never modified)
+- **Project Activity**: file create/modify/delete events + read-only Git status
+- **Local-first**: all data stays on your machine; agent configs are backed up before every write with diff preview and restore; imported conversations are treated as untrusted data
 
 ## Screenshots
 
@@ -19,13 +19,13 @@
 | **Agent onboarding** | **Conversation search** |
 | ![Agents](docs/screenshots/agents.png) | ![Conversations](docs/screenshots/conversations.png) |
 
-Status: **Beta (v0.2.1)**. Supports ZCode, Codex and Claude Code; adapter interfaces for more agents are reserved.
+Status: **Beta (v0.2.7)**. Supports ZCode, Codex, and Claude Code; adapter interfaces for more agents are reserved.
 
 ## Windows installer (Beta)
 
 Download `cross-agent-sync-*-setup.exe` from [Releases](../../releases):
 
-- **Unsigned build**: SmartScreen may warn on first run — "More info → Run anyway". If Smart App Control blocks it, verify the SHA-256 in the release notes and run from source (`pnpm dev`) for now. Windows builds are code-signed using a certificate provided by the **SignPath Foundation**.
+- **Unsigned build (Beta)**: SmartScreen may warn on first run — click "More info → Run anyway". If Smart App Control blocks it, verify the SHA-256 in the release notes and run from source (`pnpm dev`). Free open-source code signing via **SignPath Foundation** is planned for v1.0.
 - Data lives in `%APPDATA%/Cross-Agent Sync/` — local only, no telemetry.
 
 ## Development
@@ -33,7 +33,7 @@ Download `cross-agent-sync-*-setup.exe` from [Releases](../../releases):
 ```bash
 pnpm install
 pnpm dev          # launch the desktop app
-pnpm test         # vitest (12 packages)
+pnpm test         # vitest (workspace unit tests)
 pnpm typecheck && pnpm lint
 pnpm --filter @cross-agent-sync/desktop e2e   # Playwright E2E (5 flows)
 ```

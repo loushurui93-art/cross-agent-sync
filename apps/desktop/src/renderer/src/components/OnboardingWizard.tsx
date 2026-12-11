@@ -99,10 +99,12 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
 
         {step === 0 && (
           <div>
-            <h1 className="mb-2 text-2xl font-bold">让 ZCode 和 Codex 共享同一个项目记忆</h1>
+            <h1 className="mb-2 text-2xl font-bold">
+              让 ZCode、Codex 和 Claude Code 共享同一个项目记忆
+            </h1>
             <p className="mb-6 text-sm leading-relaxed text-neutral-400">
-              Cross-Agent Sync 在你的项目里维护一份所有 Agent 都能读写的共享上下文： 在 Codex
-              里做完的事，ZCode 打开就能接着干。
+              Cross-Agent Sync 在你的项目里维护一份所有 Agent 都能读写的共享上下文：
+              在一个工具里做完的事，换另一个打开就能接着干。
             </p>
             <ul className="mb-8 space-y-2 text-sm text-neutral-300">
               <li className="flex gap-2">
@@ -131,8 +133,8 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
           <div>
             <h2 className="mb-1 text-lg font-semibold">选择你的项目目录</h2>
             <p className="mb-5 text-xs text-neutral-500">
-              一个正在用（或打算用）ZCode / Codex 开发的本地目录。会在里面生成 .agent-sync/
-              共享上下文。
+              一个正在用（或打算用）ZCode / Codex / Claude Code 开发的本地目录。会在里面生成
+              .agent-sync/ 共享上下文。
             </p>
             <div className="mb-3 flex gap-2">
               <input
@@ -251,12 +253,15 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
             <div className="mb-3 text-4xl">🎉</div>
             <h2 className="mb-2 text-xl font-bold">一切就绪！</h2>
             <p className="mx-auto mb-6 max-w-md text-sm leading-relaxed text-neutral-400">
-              在项目目录里<strong className="text-neutral-200">新开一个 ZCode 或 Codex 会话</strong>
+              在项目目录里
+              <strong className="text-neutral-200">
+                新开一个 ZCode / Codex / Claude Code 会话
+              </strong>
               ，它们就能通过 cross-agent-sync 的 MCP 工具读写共享上下文了。
               试试对它说：「读取项目交接，然后继续」。
             </p>
             <div className="mb-6 space-y-2 text-left text-xs text-neutral-500">
-              <div>• 「会话」页：导入并全文搜索两边的本地历史会话</div>
+              <div>• 「会话」页：导入并全文搜索三家 Agent 的本地历史会话</div>
               <div>• 「设置」页：数据备份 / 恢复 / 健康自检</div>
               <div>• 建议：把项目里的 .agent-sync/ 目录提交进 Git</div>
             </div>

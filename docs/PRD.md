@@ -1,6 +1,6 @@
 # PRD — Cross-Agent Sync
 
-版本：0.1（基线来自《Cross-Agent Sync 详细开发指导》2026-11-16，用户已确认范围调整）
+版本：0.2（基线来自《Cross-Agent Sync 详细开发指导》2026-11-16，现已覆盖 ZCode、Codex 与 Claude Code）
 
 ## 定位
 
@@ -18,14 +18,14 @@
 | **Conversation Sync** | 会话标题/消息/工具调用摘要 | **导入**统一索引供搜索；不做无损互转 |
 | **Project Sync** | 文件变化/Git 状态 | Chokidar 记录事件 + Git 只读展示；不重造 Git |
 
-## V1 范围（已确认）
+## 当前支持范围（Beta v0.2.x）
 
-- **只做 ZCode 与 Codex 两个适配器**。Claude Code、Cursor 后置（接口可扩展）。
-- MVP 闭环：**Codex 在项目里（经 MCP）写入上下文与交接 → ZCode（经 MCP）读取并继续工作**。
+- **V1 初始范围**仅做 ZCode 与 Codex 两个适配器；从 **v0.2.0-beta.1** 起已扩展加入 **Claude Code**（第三家适配器），Cursor 等其余适配器接口保持预留可扩展。
+- MVP 闭环：**Codex / Claude Code 在项目里（经 MCP）写入上下文与交接 → ZCode（经 MCP）读取并继续工作**（双向互通）。
 
 ## 优先级
 
-- **P0**：项目创建/导入/切换、上下文管理、任务管理、MCP 本地服务、ZCode+Codex 接入、文件变化记录、会话导入（至少 ZCode、Codex 各一源）
+- **P0**：项目创建/导入/切换、上下文管理、任务管理、MCP 本地服务、ZCode + Codex + Claude Code 接入、文件变化记录、会话导入
 - **P1**：聊天全文搜索（FTS5）、Git 状态只读、多设备 Git 工作流
 - **P2**：云端账号/实时同步、自动编排、自动总结（不做）
 

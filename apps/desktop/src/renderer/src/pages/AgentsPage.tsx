@@ -66,8 +66,8 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
     <div className="p-6">
       <h1 className="mb-1 text-xl font-semibold">Agent 接入</h1>
       <p className="mb-5 text-xs text-neutral-500">
-        让 ZCode 与 Codex 通过共享规则文件（AGENTS.md）和本地 MCP 服务器访问「{active.name}
-        」的上下文。 所有写入都会先预览差异，原文件自动备份。
+        让 ZCode、Codex 与 Claude Code 通过共享规则文件（AGENTS.md）和本地 MCP 服务器访问「
+        {active.name}」的上下文。所有写入都会先预览差异，原文件自动备份。
       </p>
 
       {message && (
@@ -79,11 +79,7 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
       <button
         onClick={async () => {
           try {
-            await preview(
-              'AGENTS.md（ZCode 与 Codex 共用）',
-              await api.agents.planRules(active.id),
-              null
-            )
+            await preview('AGENTS.md（共享规则文件）', await api.agents.planRules(active.id), null)
           } catch (e) {
             setMessage(String(e))
           }

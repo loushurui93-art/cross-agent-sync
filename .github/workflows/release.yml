@@ -17,42 +17,79 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+
+      - name: Verify tag matches package versions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $expected = $tag.TrimStart('v')
+          $rootVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $deskVer = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          if ($rootVer -ne $expected -or $deskVer -ne $expected) {
+            throw "Version mismatch: tag=$tag (expected $expected), root=$rootVer, desktop=$deskVer"
+          }
+          Write-Host "Version check passed: $tag == $deskVer"
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
       - name: Bundle MCP server
         run: pnpm --filter @cross-agent-sync/mcp-server build
-      # electron-builder creates a DRAFT release on the tag and uploads
-      # setup.exe + blockmap + latest.yml to it
-      - name: Build Windows installer and upload to draft release
-        run: pnpm --filter @cross-agent-sync/desktop exec electron-builder --win --publish always
+
+      - name: Build app bundles (electron-vite)
+        run: pnpm --filter @cross-agent-sync/desktop build
+
+      # Package locally with --publish never: electron-builder still generates
+      # app-update.yml (inside resources) and latest.yml + blockmap + setup.exe
+      # in apps/desktop/dist/, avoiding flaky GitHub draft/release API behavior.
+      - name: Build Windows installer (no upload)
+        run: pnpm --filter @cross-agent-sync/desktop exec electron-builder --win --publish never
         env:
-          GH_TOKEN: ${{ github.token }}
           ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
-      # publish the draft and add human-readable notes with SHA-256
-      - name: Publish release with SHA-256 notes
+
+      - name: Publish GitHub Release with SHA-256 notes
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
           $tag = $env:GITHUB_REF_NAME
-          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq `
-            '[.[] | select(.draft and .tag_name == $tag)][0]' | ConvertFrom-Json
-          if (-not $rel) { throw "no draft release found for $tag" }
-          $exe = $rel.assets | Where-Object { $_.name -like '*-setup.exe' } | Select-Object -First 1
-          if (-not $exe) { throw "no setup.exe among draft assets" }
-          $sha = gh api "repos/$env:GITHUB_REPOSITORY/releases/$($rel.id)/assets" --jq `
-            '.[] | select(.name == $exe.name) | .digest' 2>$null
-          if (-not $sha) {
-            $sha = (Get-FileHash "apps/desktop/dist/$($exe.name)" -Algorithm SHA256).Hash.ToLower()
+          $ver = $tag.TrimStart('v')
+          $dist = 'apps/desktop/dist'
+          $exe = Join-Path $dist "cross-agent-sync-$ver-setup.exe"
+          $blockmap = "$exe.blockmap"
+          $latest = Join-Path $dist 'latest.yml'
+          foreach ($f in @($exe, $blockmap, $latest)) {
+            if (-not (Test-Path $f)) {
+              throw "Missing expected release artifact: $f"
+            }
           }
-          $sha = $sha -replace '^sha256:', ''
-          $notes = @"
-          Windows x64 installer (unsigned beta). SmartScreen: More info -> Run anyway.
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $exeName = Split-Path $exe -Leaf
+          $isPrerelease = $tag -match '-'
+          $notes = @(
+            'Windows x64 installer (unsigned beta). SmartScreen: More info -> Run anyway.'
+            ''
+            "**SHA-256 ($exeName)**:"
+            ('`' + $sha + '`')
+            ''
+            "See [CHANGELOG.md](https://github.com/$env:GITHUB_REPOSITORY/blob/$tag/CHANGELOG.md) for what's new."
+          ) -join "`n"
 
-          SHA-256 ($($exe.name)): ``$sha``
-
-          See CHANGELOG.md for what's new.
-          "@
-          gh api -X PATCH "repos/$env:GITHUB_REPOSITORY/releases/$($rel.id)" `
-            -f draft=false -f name=$tag -F body=$notes | Out-Null
-          Write-Host "published $tag — $($exe.name) SHA-256: $sha"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe $blockmap $latest --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            $editArgs = @('release', 'edit', $tag, '--title', $tag, '--notes', $notes, '--draft=false')
+            if ($isPrerelease) { $editArgs += '--prerelease' }
+            & gh @editArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
+          } else {
+            $createArgs = @('release', 'create', $tag, $exe, $blockmap, $latest, '--title', $tag, '--notes', $notes)
+            if ($isPrerelease) { $createArgs += '--prerelease' }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          }
+          Write-Host "Published $tag — $exeName SHA-256: $sha"

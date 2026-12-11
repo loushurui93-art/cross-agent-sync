@@ -1,6 +1,6 @@
 # DATABASE — Cross-Agent Sync
 
-SQLite（better-sqlite3 + Drizzle ORM），库文件在 Electron `userData` 目录；所有 schema 变更走 `packages/database/drizzle/` 迁移。
+SQLite（Node 24 / Electron 44 内置 `node:sqlite`，零原生模块），库文件在 Electron `userData` 目录；所有 schema 变更走 `packages/database/migrations/` SQL 迁移。
 
 ## 存储分工（指导 §7.1）
 
@@ -17,7 +17,7 @@ SQLite（better-sqlite3 + Drizzle ORM），库文件在 Electron `userData` 目�
 
 `projects`、`agents`、`project_agents`、`contexts`、`tasks`（状态枚举 todo/in_progress/blocked/done/cancelled）、`decisions`、`handoffs`、`conversations`、`messages`（content + content_json 双轨，保留原始结构）、`file_events`、`audit_logs`、`sync_states`。
 
-当前已迁移：`0000_init` = projects + agents（随 M1 增量补齐其余表）。
+当前已迁移：`0000_init` ~ `0003_m4_fts`（12 张主表 + FTS5 trigram 索引已全部就位）。
 
 ## 实施要求
 

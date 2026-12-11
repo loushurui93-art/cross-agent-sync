@@ -275,7 +275,7 @@ export default function SettingsPage(): React.ReactElement {
       </div>
 
       <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 text-xs text-neutral-500">
-        Cross-Agent Sync v0.1.0 (Beta) · 数据目录：用户 AppData · Local-first：无任何网络上报
+        Cross-Agent Sync v{APP_VERSION} · 数据目录：用户 AppData · Local-first：无任何网络上报
       </div>
     </div>
   )

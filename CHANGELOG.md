@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.7] - 2026-11-22
+
+### Fixed
+
+- **Native Codex titles** — Codex importer now prefers native registry
+  titles from `~/.codex/state_5.sqlite` (`threads.title`, matching the Codex
+  sidebar including AI-generated titles), falling back to the first
+  substantive user sentence or `[附件] 文件名` for attachment-only threads.
+- **Deeper boilerplate cleaning** — `cleanCodexUserText` now strips
+  multiline `# Files mentioned by the user:` headers, `<user_instructions>`
+  blocks, unclosed `AGENTS.md` instruction tails, and `<external_*>` signal
+  tags, with blank-line normalization.
+- **Upgrade tip** — Re-run「导入会话」after upgrading to rebuild previously
+  imported titles and messages.
+
 ## [0.2.6] - 2026-11-20
 
 ### Fixed
@@ -103,29 +118,6 @@ Three agents, self-explaining first run, and self-maintenance.
 
 - Agent list in onboarding/doctor/status is now driven by the adapter
   registry (three agents: ZCode, Codex, Claude Code).
-
-## [0.1.0-beta.1] - 2026-11-16
-
-- **Claude Code adapter** — third supported agent: project-level `.mcp.json`
-  with per-project server name, `CLAUDE.md` generated as an `@AGENTS.md`
-  importer, conversation importer (`~/.claude/projects/**`, sidechains &
-  thinking filtered). End-to-end flows (onboarding, doctor, cleanup) now
-  cover all three agents.
-- **Auto conversation import** — startup + after project creation, powered
-  by a codex scan cache (mtime+size) and already-imported pre-filter;
-  force re-import replaces conversations whose source grew.
-- **First-run onboarding wizard** — welcome → pick project → one-click
-  agent connect → done (skipped for E2E runs).
-- **Health self-check (doctor)** on the Settings page — environment, agent
-  detection, per-project MCP config, and a real MCP server handshake.
-- **Search filters** — by agent and time range.
-- **Dashboard latest-handoff card**.
-- **Context template presets** — generic / frontend / backend / research.
-- **Conflict resolution UI** — when a context file changed outside the app,
-  choose "keep external edits" (reload) or "keep my edits" (explicit,
-  audited force-save).
-- **Release automation** — tag-triggered workflow builds the Windows
-  installer and publishes a GitHub Release with SHA-256.
 
 ## [0.1.0-beta.1] - 2026-11-16
 

@@ -2,7 +2,7 @@
   "name": "cross-agent-sync",
   "private": true,
   "version": "0.2.7",
-  "description": "Local-first shared workspace across AI coding agents (ZCode & Codex)",
+  "description": "Local-first shared workspace across AI coding agents (ZCode, Codex & Claude Code)",
   "license": "MIT",
   "packageManager": "pnpm@11.22.0",
   "engines": {

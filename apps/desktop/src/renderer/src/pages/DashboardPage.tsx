@@ -44,7 +44,7 @@ export default function DashboardPage({
     <div className="p-6">
       <h1 className="mb-1 text-xl font-semibold">仪表盘</h1>
       <p className="mb-6 text-sm text-neutral-500">
-        跨 Agent 的项目共享上下文工作空间（ZCode ⇄ Codex）
+        跨 Agent 的项目共享上下文工作空间（ZCode / Codex / Claude Code）
       </p>
 
       <div className="grid grid-cols-3 gap-4">
@@ -80,7 +80,7 @@ export default function DashboardPage({
               </>
             ) : (
               <p className="text-xs text-neutral-500">
-                还没有交接记录。在 ZCode / Codex 里让 agent 调用 create_handoff
+                还没有交接记录。在 ZCode / Codex / Claude Code 里让 agent 调用 create_handoff
                 后，这里会显示最新进展。
               </p>
             )}

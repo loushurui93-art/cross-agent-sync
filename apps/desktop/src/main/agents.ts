@@ -1,5 +1,5 @@
 /**
- * Agent onboarding IPC: adapters for ZCode + Codex, preview/apply with
+ * Agent onboarding IPC: adapters for ZCode, Codex & Claude Code, preview/apply with
  * content-hash confirmation (the UI previews a plan; apply re-plans and
  * refuses when the file changed in between).
  */

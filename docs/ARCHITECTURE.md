@@ -12,7 +12,7 @@ Application Core — project/context/task/handoff/audit/search（不依赖 Elect
    ├─ MCP Server（STDIO，工具只调 Core）
    └─ File/Git Services（Chokidar / 只读 Git）
         │
-Data Layer — SQLite(Drizzle) + Markdown(.agent-sync/) + JSON
+Data Layer — SQLite (node:sqlite) + Markdown (.agent-sync/) + JSON
 ```
 
 ## 关键约定
@@ -28,8 +28,8 @@ Data Layer — SQLite(Drizzle) + Markdown(.agent-sync/) + JSON
 apps/desktop          Electron 应用（main/preload/renderer）
 packages/shared       跨模块类型 + Zod schema（唯一来源）
 packages/core         业务逻辑（不依赖 Electron）
-packages/database     Drizzle schema + migrations + client
-packages/adapters/    zcode / codex（V1）；claude-code / cursor 预留
+packages/database     node:sqlite client + SQL migrations (0000–0003)
+packages/adapters/    common + zcode / codex / claude-code（已实现）；cursor 等预留
 packages/mcp-server   STDIO server + 工具注册
 packages/conversation 统一消息模型 + 导入 + FTS5 搜索
 packages/file-monitor Chokidar + debounce + 忽略规则

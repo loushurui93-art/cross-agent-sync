@@ -43,6 +43,8 @@ linux:
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
+# Required so electron-builder generates app-update.yml and latest.yml for electron-updater.
+# CI packages with `--publish never` and uploads the generated artifacts via `gh release`.
 publish:
   provider: github
   owner: loushurui93-art
