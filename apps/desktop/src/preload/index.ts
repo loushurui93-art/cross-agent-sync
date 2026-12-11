@@ -85,8 +85,36 @@ const api = {
         titleKeywords: opts.titleKeywords,
         allHistory: opts.allHistory
       }) as Promise<IpcResult<unknown>>,
-    list: (projectId: string) =>
-      ipcRenderer.invoke('conv:list', { projectId }) as Promise<IpcResult<unknown>>,
+    list: (
+      opts?:
+        | string
+        | {
+            projectId?: string
+            agentId?: string
+            sinceDays?: number
+            query?: string
+            limit?: number
+          }
+    ) =>
+      ipcRenderer.invoke(
+        'conv:list',
+        typeof opts === 'string' ? { projectId: opts } : (opts ?? {})
+      ) as Promise<IpcResult<unknown>>,
+    syncAll: (opts: { force?: boolean; limit?: number } = {}) =>
+      ipcRenderer.invoke('conv:syncAll', opts) as Promise<IpcResult<unknown>>,
+    assignProject: (conversationId: string, projectId: string) =>
+      ipcRenderer.invoke('conv:assignProject', { conversationId, projectId }) as Promise<
+        IpcResult<unknown>
+      >,
+    buildResumePack: (opts: {
+      conversationId: string
+      projectId?: string
+      maxMessages?: number
+      includeTools?: boolean
+      includeProjectContext?: boolean
+    }) => ipcRenderer.invoke('conv:buildResumePack', opts) as Promise<IpcResult<unknown>>,
+    createHandoff: (opts: { conversationId: string; projectId: string; toAgent?: string }) =>
+      ipcRenderer.invoke('conv:createHandoff', opts) as Promise<IpcResult<unknown>>,
     messages: (conversationId: string) =>
       ipcRenderer.invoke('conv:messages', { conversationId }) as Promise<IpcResult<unknown>>,
     search: (q: { query: string; projectId?: string; limit?: number }) =>

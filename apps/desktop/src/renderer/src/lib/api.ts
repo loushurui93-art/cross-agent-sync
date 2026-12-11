@@ -95,7 +95,30 @@ export const api = {
           }
         | { busy: true }
       >(A.conv.import(projectId, opts)),
-    list: (projectId: string) => call<ConversationRow[]>(A.conv.list(projectId)),
+    list: (
+      opts?:
+        | string
+        | {
+            projectId?: string
+            agentId?: string
+            sinceDays?: number
+            query?: string
+            limit?: number
+          }
+    ) => call<ConversationRow[]>(A.conv.list(opts)),
+    syncAll: (opts: { force?: boolean; limit?: number } = {}) =>
+      call<GlobalSyncResult | { busy: true }>(A.conv.syncAll(opts)),
+    assignProject: (conversationId: string, projectId: string) =>
+      call<ConversationRow>(A.conv.assignProject(conversationId, projectId)),
+    buildResumePack: (opts: {
+      conversationId: string
+      projectId?: string
+      maxMessages?: number
+      includeTools?: boolean
+      includeProjectContext?: boolean
+    }) => call<ResumePackResult>(A.conv.buildResumePack(opts)),
+    createHandoff: (opts: { conversationId: string; projectId: string; toAgent?: string }) =>
+      call<HandoffRow>(A.conv.createHandoff(opts)),
     messages: (conversationId: string) => call<MessageRow[]>(A.conv.messages(conversationId)),
     search: (q: { query: string; projectId?: string; agentId?: string; sinceDays?: number }) =>
       call<SearchHit[]>(A.conv.search(q)),
@@ -162,6 +185,24 @@ export interface ConvProgress {
   projectName?: string
 }
 
+export interface GlobalSyncResult {
+  imported: number
+  updated: number
+  skipped: number
+  throttled: boolean
+  errors: number
+}
+
+export interface ResumePackResult {
+  markdown: string
+  charCount: number
+  includedMessages: number
+  totalMessages: number
+  conversationTitle: string
+  agentId: string
+  projectName: string | null
+}
+
 export interface ConversationRow {
   id: string
   projectId: string
@@ -169,7 +210,9 @@ export interface ConversationRow {
   externalId: string | null
   title: string | null
   sourcePath: string | null
+  cwd: string | null
   startedAt: string | null
+  updatedAt: string | null
   importedAt: string
   messageCount: number
 }

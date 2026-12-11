@@ -8,7 +8,8 @@
  */
 
 import type { Db } from '@cross-agent-sync/database'
-import { normalizePathForMatch } from '@cross-agent-sync/core'
+import { getProject, normalizePathForMatch } from '@cross-agent-sync/core'
+import { GLOBAL_PROJECT_ID, appError } from '@cross-agent-sync/shared'
 
 export interface SearchHit {
   snippet: string
@@ -146,7 +147,7 @@ export function listRecentConversations(
   db: Db,
   opts: RecentConversationsFilter = {}
 ): ConversationRow[] {
-  const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100)
+  const limit = Math.min(Math.max(opts.limit ?? 20, 1), 500)
   const conds: string[] = []
   const params: (string | number)[] = []
 
@@ -197,6 +198,23 @@ export function getConversation(db: Db, idOrExternalId: string): ConversationRow
       [idOrExternalId, idOrExternalId]
     ) ?? null
   )
+}
+
+/** Re-assign a conversation between `__global__` and a managed project. */
+export function assignConversationProject(
+  db: Db,
+  conversationId: string,
+  projectId: string
+): ConversationRow {
+  const conv = getConversation(db, conversationId)
+  if (!conv) {
+    throw appError('INVALID_INPUT', `conversation ${conversationId} not found`)
+  }
+  if (projectId !== GLOBAL_PROJECT_ID) {
+    getProject(db, projectId)
+  }
+  db.run('UPDATE conversations SET project_id = ? WHERE id = ?', [projectId, conv.id])
+  return getConversation(db, conv.id)!
 }
 
 export interface MessageRow {

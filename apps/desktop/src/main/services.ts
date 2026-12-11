@@ -14,9 +14,14 @@ import {
   appError,
   ContextGetSchema,
   ContextSaveSchema,
+  ConversationAssignSchema,
   ConversationImportSchema,
+  ConversationListSchema,
   ConversationMessagesSchema,
+  ConversationResumePackSchema,
   ConversationSearchSchema,
+  ConversationSyncAllSchema,
+  ConversationToHandoffSchema,
   McpPlanSchema,
   OptionalProjectIdSchema,
   ProjectCreateSchema,
@@ -147,8 +152,18 @@ export function registerIpc(): void {
       allHistory: input.allHistory
     })
   )
-  on('conv:list', ProjectIdSchema, (input) =>
-    conversationsMod.listForProject(db(), input.projectId)
+  on('conv:list', ConversationListSchema, (input) => conversationsMod.listRecent(db(), input))
+  on('conv:syncAll', ConversationSyncAllSchema, (input) =>
+    conversationsMod.syncAllGlobal(db(), input)
+  )
+  on('conv:assignProject', ConversationAssignSchema, (input) =>
+    conversationsMod.assignProject(db(), input.conversationId, input.projectId)
+  )
+  on('conv:buildResumePack', ConversationResumePackSchema, (input) =>
+    conversationsMod.buildResumePack(db(), input)
+  )
+  on('conv:createHandoff', ConversationToHandoffSchema, (input) =>
+    conversationsMod.createHandoffFromConv(db(), input)
   )
   on('conv:messages', ConversationMessagesSchema, (input) =>
     conversationsMod.messagesOf(db(), input.conversationId)

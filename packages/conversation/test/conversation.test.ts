@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createDatabase, type Db } from '@cross-agent-sync/database'
-import { createProject } from '@cross-agent-sync/core'
+import { createProject, createTask, createHandoff, saveContext, getLatestHandoff } from '@cross-agent-sync/core'
 import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
 import {
+  assignConversationProject,
+  buildResumeContextPack,
+  createHandoffFromConversation,
   getConversation,
   importConversation,
   importProjectConversations,
@@ -20,6 +23,7 @@ import {
   cleanCodexUserText,
   makeTitle,
   searchMessages,
+  syncAllConversationsAsync,
   syncRecentFromSources
 } from '../src'
 
@@ -319,6 +323,86 @@ describe('import + dedup + search', () => {
     expect(r3.throttled).toBe(false)
     expect(r3.imported).toBe(0)
     expect(r3.updated).toBe(0)
+  })
+
+  it('syncAllConversationsAsync reports progress and assigns projects', async () => {
+    const zhome = mkdtempSync(join(tmpdir(), 'cas-az-'))
+    mkdirSync(join(zhome, 'cli', 'db'), { recursive: true })
+    seedZcodeDb(join(zhome, 'cli', 'db', 'db.sqlite'), projectDir)
+    seedOtherCwd(zhome)
+
+    const events: number[] = []
+    const r1 = await syncAllConversationsAsync(db, {
+      zcodeHome: zhome,
+      codexHome: join(zhome, 'no-codex'),
+      claudeHome: join(zhome, 'no-claude'),
+      onProgress: (p) => events.push(p.done)
+    })
+    expect(r1.imported).toBe(2)
+    expect(events).toEqual([0, 1, 2])
+
+    const globalRow = listRecentConversations(db, { projectId: GLOBAL_PROJECT_ID })[0]!
+    const assigned = assignConversationProject(db, globalRow.id, projectId)
+    expect(assigned.projectId).toBe(projectId)
+    expect(() => assignConversationProject(db, globalRow.id, 'no-such-project')).toThrow()
+    const unlinked = assignConversationProject(db, globalRow.id, GLOBAL_PROJECT_ID)
+    expect(unlinked.projectId).toBe(GLOBAL_PROJECT_ID)
+  })
+
+  it('builds a token-budgeted Resume Context Pack and creates handoff from conversation', () => {
+    saveContext(db, { projectId, type: 'overview', content: '# Demo\nCross-agent sync engine.' })
+    createTask(db, { projectId, title: 'Finish Stage 2 UI' })
+    createHandoff(db, { projectId, summary: 'Stage 1 shipped', fromAgent: 'codex' })
+
+    const convId = importConversation(db, GLOBAL_PROJECT_ID, 'codex', {
+      externalId: 'ext-pack-1',
+      title: 'Fix auth redirect',
+      sourcePath: 'C:/tmp/pack.jsonl',
+      cwd: 'D:/scratch/exp',
+      startedAt: 1760000000000,
+      updatedAt: 1760000050000,
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: 'check oauth redirect' }], sequence: 0, timestamp: 1760000001000 },
+        {
+          role: 'assistant',
+          parts: [
+            { type: 'tool-call', text: '[tool Bash] grep oauth' },
+            { type: 'text', text: 'Found redirect URI mismatch.' }
+          ],
+          sequence: 1,
+          timestamp: 1760000002000
+        }
+      ]
+    }).conversationId!
+
+    // Unattached conversation pack works without project context
+    const globalPack = buildResumeContextPack(db, { conversationId: convId })
+    expect(globalPack.projectName).toBeNull()
+    expect(globalPack.markdown).toContain('不可信历史参考数据')
+    expect(globalPack.markdown).toContain('Found redirect URI mismatch.')
+    expect(globalPack.markdown).not.toContain('[tool Bash]')
+
+    // Project-attached pack includes overview, tasks, latest handoff & git info
+    const projPack = buildResumeContextPack(db, {
+      conversationId: convId,
+      projectId,
+      gitSummary: { isRepo: true, branch: 'main', clean: false, changedFiles: ['src/app.ts'] }
+    })
+    expect(projPack.projectName).toBe('demo')
+    expect(projPack.markdown).toContain('Finish Stage 2 UI')
+    expect(projPack.markdown).toContain('Stage 1 shipped')
+    expect(projPack.markdown).toContain('Cross-agent sync engine.')
+    expect(projPack.markdown).toContain('src/app.ts')
+
+    // Converting global conversation to project handoff also links it to the project
+    const h = createHandoffFromConversation(db, {
+      conversationId: convId,
+      projectId,
+      toAgent: 'zcode'
+    })
+    expect(h.fromAgentId).toBe('codex')
+    expect(getLatestHandoff(db, projectId)?.summary).toContain('Fix auth redirect')
+    expect(getConversation(db, convId)?.projectId).toBe(projectId)
   })
 })
 

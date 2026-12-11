@@ -154,7 +154,7 @@ export default function App(): React.ReactElement {
         {page === 'context' && <ContextPage active={active} />}
         {page === 'tasks' && <TasksPage active={active} />}
         {page === 'agents' && <AgentsPage active={active} />}
-        {page === 'conversations' && <ConversationsPage active={active} />}
+        {page === 'conversations' && <ConversationsPage active={active} projects={projects} />}
         {page === 'files' && <FilesPage active={active} />}
         {page === 'settings' && <SettingsPage />}
       </main>

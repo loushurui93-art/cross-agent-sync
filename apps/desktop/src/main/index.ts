@@ -79,8 +79,8 @@ app.whenReady().then(() => {
   createWindow()
   // watchers for every managed project (events → file_events, actor=system)
   void restartMonitors(db)
-  // auto-import conversations for all projects (cheap scan-cache mode)
-  setTimeout(() => autoImportAll(db), 2500)
+  // auto-import conversations across all agents (skip during E2E runs)
+  if (!process.env.CAS_E2E_DIR) setTimeout(() => autoImportAll(db), 2500)
 
   app.on('activate', function () {
     // On macOS it's common to re-create a window in the app when the

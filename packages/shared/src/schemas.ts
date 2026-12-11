@@ -97,6 +97,38 @@ export const ConversationMessagesSchema = z.object({
   conversationId: z.string().min(1)
 })
 
+export const ConversationListSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  agentId: AgentKindSchema.optional(),
+  sinceDays: z.number().int().min(1).max(365).optional(),
+  query: z.string().max(200).optional(),
+  limit: z.number().int().min(1).max(500).optional()
+})
+
+export const ConversationSyncAllSchema = z.object({
+  force: z.boolean().optional(),
+  limit: z.number().int().min(1).max(500).optional()
+})
+
+export const ConversationAssignSchema = z.object({
+  conversationId: z.string().min(1),
+  projectId: z.string().min(1)
+})
+
+export const ConversationResumePackSchema = z.object({
+  conversationId: z.string().min(1),
+  projectId: z.string().min(1).optional(),
+  maxMessages: z.number().int().min(2).max(50).optional(),
+  includeTools: z.boolean().optional(),
+  includeProjectContext: z.boolean().optional()
+})
+
+export const ConversationToHandoffSchema = z.object({
+  conversationId: z.string().min(1),
+  projectId: z.string().min(1),
+  toAgent: z.string().max(100).optional()
+})
+
 /** Apply the AGENTS.md / CLAUDE.md plan previewed earlier (hash must still match). */
 export const RulesPlanSchema = ProjectIdSchema.extend({
   agentId: AgentKindSchema.optional()
