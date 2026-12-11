@@ -42,7 +42,7 @@ function isNewer(latest: string, current: string): boolean {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0)
     if (d !== 0) return d > 0
   }
-  return latest.includes('-') && !current.includes('-')
+  return !latest.includes('-') && current.includes('-')
 }
 
 function ok<T>(data: T): { ok: true; data: T } {
@@ -96,6 +96,9 @@ function wireEvents(autoUpdater: ElectronUpdaterLike): void {
       phase: 'downloaded',
       version: String(info?.version ?? (lastState as { version?: string }).version ?? '')
     })
+  })
+  autoUpdater.on('error', (err) => {
+    setState({ phase: 'error', message: String(err) })
   })
 }
 

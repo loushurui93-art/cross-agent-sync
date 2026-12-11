@@ -8,7 +8,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
-const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'start.js')
+const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist')
+const dist = join(distDir, 'start.js')
 let code = readFileSync(dist, 'utf8')
 const fixed = code
   .replace(/from(\s*)(["'])sqlite\2/g, 'from$1$2node:sqlite$2')
@@ -19,3 +20,6 @@ if (fixed !== code) {
 } else {
   console.log('fix-node-prefix: nothing to fix')
 }
+
+writeFileSync(join(distDir, 'package.json'), '{"type":"module"}\n', 'utf8')
+console.log('fix-node-prefix: wrote dist/package.json')

@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-11
+
+### Added
+- **Single Global MCP Hub**: Unified the per-project MCP server setup into a single global `cross-agent-sync` MCP entry (14 tools) shared across ZCode, Codex, and Claude Code, with automatic `CLAUDE.md` support alongside `AGENTS.md` / `.zcode/rules.md`.
+- **Live Incremental Sync Engine**: Automatic debounced file watcher (`live-sync.ts`) and migration `0004_stage1_global_conv.sql` keeping global conversations and project state synced in the background without manual refreshes.
+- **Global Conversation Feed**: Upgraded the desktop UI to show a unified global conversation feed with asynchronous sync (`syncAllConversationsAsync`), project assignment (`assignConversationProject`), and XSS-safe Markdown rendering (`MarkdownView.tsx`).
+- **One-Click Resume Context Pack**: Generate structured handoff context packs (`resume-pack.ts`) directly from conversations to resume work seamlessly across agents.
+
+### Fixed
+- **Standalone Packaged MCP Bundle**: Bundled `@modelcontextprotocol/sdk`, `zod`, and transitive JS dependencies into `packages/mcp-server/dist/start.js` with an ESM `createRequire` banner and `dist/package.json` (`{"type":"module"}`), resolving `ERR_MODULE_NOT_FOUND` in packaged Windows installs.
+- **Auto-Updater Edge Cases**: Corrected `isNewer` prerelease comparison so stable releases outrank `-beta` prereleases, and attached an `error` listener to `autoUpdater` so updater failures surface cleanly in Settings.
+
 ## [0.2.7] - 2026-11-22
 
 ### Fixed
