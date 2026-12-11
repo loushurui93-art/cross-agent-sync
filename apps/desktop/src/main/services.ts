@@ -18,9 +18,11 @@ import {
   ConversationMessagesSchema,
   ConversationSearchSchema,
   McpPlanSchema,
+  OptionalProjectIdSchema,
   ProjectCreateSchema,
   ProjectIdSchema,
   RulesApplySchema,
+  RulesPlanSchema,
   TaskCreateSchema,
   TaskUpdateSchema,
   type IpcResult
@@ -101,8 +103,9 @@ export function registerIpc(): void {
     return p
   })
   on('projects:remove', ProjectIdSchema, (input) => {
+    const rootPath = core.getProject(db(), input.projectId).rootPath
     core.removeProject(db(), input.projectId)
-    cleanupMcpConfigs(input.projectId)
+    cleanupMcpConfigs(input.projectId, rootPath)
     return { removed: input.projectId }
   })
 
@@ -126,14 +129,14 @@ export function registerIpc(): void {
   on('tasks:create', TaskCreateSchema, (input) => core.createTask(db(), input))
   on('tasks:update', TaskUpdateSchema, (input) => core.updateTask(db(), input))
 
-  on('agents:status', ProjectIdSchema, (input) => agentsStatus(input.projectId))
-  on('agents:planRules', ProjectIdSchema, (input) => planRules(input.projectId))
+  on('agents:status', OptionalProjectIdSchema, (input) => agentsStatus(input.projectId))
+  on('agents:planRules', RulesPlanSchema, (input) => planRules(input.projectId, input.agentId))
   on('agents:applyRules', RulesApplySchema, (input) =>
-    applyRules(input.projectId, input.expectedHash)
+    applyRules(input.projectId, input.expectedHash, input.agentId)
   )
-  on('agents:planMcp', McpPlanSchema, (input) => planMcp(input.projectId, input.agentId))
+  on('agents:planMcp', McpPlanSchema, (input) => planMcp(input.agentId, input.projectId))
   on('agents:applyMcp', AgentActionSchema, (input) =>
-    applyMcp(input.projectId, input.agentId, input.expectedHash)
+    applyMcp(input.agentId, input.expectedHash, input.projectId)
   )
 
   on('conv:import', ConversationImportSchema, (input) =>

@@ -62,17 +62,18 @@ export const api = {
     pickDirectory: () => call<string | null>(A.dialog.pickDirectory())
   },
   agents: {
-    status: (projectId: string) => call<AgentsStatus>(A.agents.status(projectId)),
-    planRules: (projectId: string) => call<WritePlan>(A.agents.planRules(projectId)),
-    applyRules: (projectId: string, expectedHash: string) =>
+    status: (projectId?: string) => call<AgentsStatus>(A.agents.status(projectId)),
+    planRules: (projectId: string, agentId?: string) =>
+      call<WritePlan>(A.agents.planRules(projectId, agentId)),
+    applyRules: (projectId: string, expectedHash: string, agentId?: string) =>
       call<{ target: string; backupPath: string | null }>(
-        A.agents.applyRules(projectId, expectedHash)
+        A.agents.applyRules(projectId, expectedHash, agentId)
       ),
-    planMcp: (projectId: string, agentId: string) =>
-      call<WritePlan>(A.agents.planMcp(projectId, agentId)),
-    applyMcp: (projectId: string, agentId: string, expectedHash: string) =>
+    planMcp: (agentId: string, projectId?: string) =>
+      call<WritePlan>(A.agents.planMcp(agentId, projectId)),
+    applyMcp: (agentId: string, expectedHash: string, projectId?: string) =>
       call<{ target: string; backupPath: string | null }>(
-        A.agents.applyMcp(projectId, agentId, expectedHash)
+        A.agents.applyMcp(agentId, expectedHash, projectId)
       )
   },
   conv: {
@@ -216,13 +217,19 @@ export interface WritePlan {
 }
 
 export interface AgentsStatus {
-  project: { id: string; name: string; rootPath: string }
+  project: { id: string; name: string; rootPath: string } | null
   agents: Array<{
     id: string
     displayName: string
     installed: boolean
     rulesPath: string
     rulesWritten: boolean
-    mcp: { configured: boolean; path: string; shadowed: boolean; shadowedBy?: string }
+    mcp: {
+      configured: boolean
+      path: string
+      shadowed: boolean
+      shadowedBy?: string
+      detail?: string
+    }
   }>
 }

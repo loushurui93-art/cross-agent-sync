@@ -2,33 +2,41 @@
  * STDIO entry point. Spawned by each agent's MCP config, e.g.:
  *
  *   command: node
- *   args: [<repo>/packages/mcp-server/src/start.ts]  (via tsx in dev)
+ *   args: [<repo>/packages/mcp-server/dist/start.js]
  *   env:   CAS_DB_PATH=<userData>/cross-agent-sync.db
- *          CAS_PROJECT_ID=<project uuid>
- *          CAS_AGENT_ID=zcode|codex
+ *          CAS_AGENT_ID=zcode|codex|claude-code
+ *          CAS_PROJECT_ID=<optional legacy single-project binding>
  *
- * Exits with a clear error when the environment is incomplete.
+ * When CAS_PROJECT_ID is omitted, the server runs in global multi-project mode:
+ * agents connect once globally and target projects by `project_path` or
+ * `project_id`, while also querying cross-agent conversations on demand.
  */
 
-import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createDatabase } from '@cross-agent-sync/database'
 import { buildServer } from './index'
 
 async function main(): Promise<void> {
   const dbPath = process.env.CAS_DB_PATH
-  const projectId = process.env.CAS_PROJECT_ID
-  const agentId = process.env.CAS_AGENT_ID
-  if (!dbPath || !projectId || !agentId) {
-    console.error('cas-mcp: CAS_DB_PATH, CAS_PROJECT_ID and CAS_AGENT_ID are all required')
-    process.exit(2)
-  }
-  if (!existsSync(dbPath)) {
-    console.error(`cas-mcp: database not found at ${dbPath} — start the desktop app once first`)
+  const projectId = process.env.CAS_PROJECT_ID?.trim() || undefined
+  const agentId = process.env.CAS_AGENT_ID?.trim() || 'unknown'
+  if (!dbPath) {
+    console.error('cas-mcp: CAS_DB_PATH is required')
     process.exit(2)
   }
   const db = createDatabase(dbPath)
-  const server = buildServer({ db, projectId, agentId })
+  const server = buildServer({
+    db,
+    projectId,
+    agentId,
+    liveSync: {
+      scanCachePath: join(dirname(dbPath), 'codex-scan-cache.json'),
+      zcodeHome: process.env.CAS_ZCODE_HOME || undefined,
+      codexHome: process.env.CAS_CODEX_HOME || undefined,
+      claudeHome: process.env.CAS_CLAUDE_HOME || undefined
+    }
+  })
   await server.connect(new StdioServerTransport())
 }
 

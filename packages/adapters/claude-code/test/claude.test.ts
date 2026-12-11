@@ -15,11 +15,12 @@ beforeEach(() => {
 
 const CFG = {
   dbPath: 'C:/data/cas.db',
-  projectId: '2363e5c4-a254-4888-ba88-1e7abe25b3cb',
   agentId: 'claude-code',
   serverEntry: 'C:/srv/dist/start.js'
 }
-const ENTRY = 'cross-agent-sync-2363e5c4'
+const GLOBAL_NAME = 'cross-agent-sync'
+const LEGACY_PID = '2363e5c4-a254-4888-ba88-1e7abe25b3cb'
+const LEGACY_ENTRY = 'cross-agent-sync-2363e5c4'
 
 describe('claude-code adapter', () => {
   it('detects installation by the .claude home', () => {
@@ -28,30 +29,61 @@ describe('claude-code adapter', () => {
     expect(createClaudeCodeAdapter({ home: join(chome, 'no') }).detectInstallation()).toBe(false)
   })
 
-  it('creates .mcp.json with a per-project server, preserving other content', () => {
-    writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }), 'utf8')
+  it('writes a single global MCP entry into user config, auto-cleaning legacy entries', () => {
+    const cfgPath = join(chome, '.claude.json')
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        mcpServers: {
+          other: { command: 'x' },
+          [LEGACY_ENTRY]: { command: 'old' }
+        }
+      }),
+      'utf8'
+    )
     const a = createClaudeCodeAdapter({ home: chome })
+    expect(a.mcpConfigStatus(root).detail).toContain('1 条旧版全局每项目配置')
+
     applyWrite(a.planMcpConfig(root, CFG))
 
-    const saved = JSON.parse(readFileSync(join(root, '.mcp.json'), 'utf8'))
+    const saved = JSON.parse(readFileSync(cfgPath, 'utf8'))
     expect(saved.mcpServers.other).toEqual({ command: 'x' })
-    const entry = saved.mcpServers[ENTRY]
+    expect(saved.mcpServers[LEGACY_ENTRY]).toBeUndefined()
+    const entry = saved.mcpServers[GLOBAL_NAME]
     expect(entry.command).toBeTruthy()
     expect(entry.args[0]).toBe(CFG.serverEntry)
-    expect(entry.env.CAS_PROJECT_ID).toBe(CFG.projectId)
-    expect(a.mcpConfigStatus(root, CFG.projectId).configured).toBe(true)
+    expect(entry.env.CAS_DB_PATH).toBe(CFG.dbPath)
+    expect(entry.env.CAS_PROJECT_ID).toBeUndefined()
+    expect(a.mcpConfigStatus(root).configured).toBe(true)
   })
 
-  it('refuses to touch invalid JSON and removes its entry on cleanup', () => {
+  it('refuses to touch invalid JSON and cleans legacy .mcp.json without dropping global entry', () => {
+    const cfgPath = join(chome, '.claude.json')
     const a = createClaudeCodeAdapter({ home: chome })
-    writeFileSync(join(root, '.mcp.json'), '{bad', 'utf8')
+    writeFileSync(cfgPath, '{bad', 'utf8')
     expect(() => a.planMcpConfig(root, CFG)).toThrow(/not valid JSON/)
 
+    writeFileSync(cfgPath, JSON.stringify({ mcpServers: {} }), 'utf8')
+    applyWrite(a.planMcpConfig(root, CFG))
+
     mkdirSync(root, { recursive: true })
-    writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { [ENTRY]: { command: 'x' } } }), 'utf8')
-    a.removeMcpConfig(root, CFG.projectId)
-    const saved = JSON.parse(readFileSync(join(root, '.mcp.json'), 'utf8'))
-    expect(saved.mcpServers[ENTRY]).toBeUndefined()
+    writeFileSync(
+      join(root, '.mcp.json'),
+      JSON.stringify({ mcpServers: { [LEGACY_ENTRY]: { command: 'x' }, keep: { command: 'y' } } }),
+      'utf8'
+    )
+    a.removeMcpConfig(root, LEGACY_PID)
+
+    const projSaved = JSON.parse(readFileSync(join(root, '.mcp.json'), 'utf8'))
+    expect(projSaved.mcpServers[LEGACY_ENTRY]).toBeUndefined()
+    expect(projSaved.mcpServers.keep).toEqual({ command: 'y' })
+
+    const userSaved = JSON.parse(readFileSync(cfgPath, 'utf8'))
+    expect(userSaved.mcpServers[GLOBAL_NAME]).toBeTruthy()
+
+    a.removeMcpConfig()
+    const afterAll = JSON.parse(readFileSync(cfgPath, 'utf8'))
+    expect(afterAll.mcpServers[GLOBAL_NAME]).toBeUndefined()
   })
 
   it('generates a CLAUDE.md that imports the shared AGENTS.md', () => {

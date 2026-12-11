@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path'
 import { SELECTS, type ContextIndexRow, type Db } from '@cross-agent-sync/database'
 import { appError, nowIso, type ContextType } from '@cross-agent-sync/shared'
 import { hashText } from './hash'
-import { logAudit } from './audit'
+import { logAudit, type ActorType } from './audit'
 import { projectRoot } from './projects'
 import { APP_DIR_NAME } from './templates'
 
@@ -36,6 +36,7 @@ export interface SaveContextInput {
    * as "keep my edits" after showing the conflict). Still audited.
    */
   force?: boolean
+  actor?: { type: ActorType; id?: string }
 }
 
 function contextRow(db: Db, projectId: string, type: string): ContextIndexRow {
@@ -111,7 +112,8 @@ export function saveContext(db: Db, input: SaveContextInput): ContextDoc {
 
   logAudit(db, {
     projectId: input.projectId,
-    actorType: 'user',
+    actorType: input.actor?.type ?? 'user',
+    actorId: input.actor?.id,
     action: 'context.saved',
     targetType: 'context',
     targetId: `${input.projectId}/${input.type}`,

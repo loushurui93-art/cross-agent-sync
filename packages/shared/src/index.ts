@@ -4,7 +4,13 @@
  * server. Enums + Zod schemas live in ./schemas (re-exported here).
  */
 
-export { AGENT_KINDS, TASK_STATUSES, CONTEXT_TYPES } from './schemas'
+export {
+  AGENT_KINDS,
+  TASK_STATUSES,
+  CONTEXT_TYPES,
+  GLOBAL_PROJECT_ID,
+  GLOBAL_SERVER_NAME
+} from './schemas'
 export type { AgentKind, TaskStatus, ContextType } from './schemas'
 
 export const APP_DIR_NAME = '.agent-sync'

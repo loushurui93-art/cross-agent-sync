@@ -53,17 +53,17 @@ const api = {
       ipcRenderer.invoke('dialog:pickDirectory')
   },
   agents: {
-    status: (projectId: string) =>
+    status: (projectId?: string) =>
       ipcRenderer.invoke('agents:status', { projectId }) as Promise<IpcResult<unknown>>,
-    planRules: (projectId: string) =>
-      ipcRenderer.invoke('agents:planRules', { projectId }) as Promise<IpcResult<unknown>>,
-    applyRules: (projectId: string, expectedHash: string) =>
-      ipcRenderer.invoke('agents:applyRules', { projectId, expectedHash }) as Promise<
+    planRules: (projectId: string, agentId?: string) =>
+      ipcRenderer.invoke('agents:planRules', { projectId, agentId }) as Promise<IpcResult<unknown>>,
+    applyRules: (projectId: string, expectedHash: string, agentId?: string) =>
+      ipcRenderer.invoke('agents:applyRules', { projectId, expectedHash, agentId }) as Promise<
         IpcResult<unknown>
       >,
-    planMcp: (projectId: string, agentId: string) =>
+    planMcp: (agentId: string, projectId?: string) =>
       ipcRenderer.invoke('agents:planMcp', { projectId, agentId }) as Promise<IpcResult<unknown>>,
-    applyMcp: (projectId: string, agentId: string, expectedHash: string) =>
+    applyMcp: (agentId: string, expectedHash: string, projectId?: string) =>
       ipcRenderer.invoke('agents:applyMcp', { projectId, agentId, expectedHash }) as Promise<
         IpcResult<unknown>
       >

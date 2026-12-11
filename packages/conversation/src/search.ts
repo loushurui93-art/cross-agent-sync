@@ -8,6 +8,7 @@
  */
 
 import type { Db } from '@cross-agent-sync/database'
+import { normalizePathForMatch } from '@cross-agent-sync/core'
 
 export interface SearchHit {
   snippet: string
@@ -111,19 +112,90 @@ export interface ConversationRow {
   externalId: string | null
   title: string | null
   sourcePath: string | null
+  cwd: string | null
   startedAt: string | null
+  updatedAt: string | null
   importedAt: string
   messageCount: number
 }
 
+const CONVERSATION_SELECT = `SELECT c.id, c.project_id AS "projectId", c.agent_id AS "agentId",
+            c.external_id AS "externalId", c.title, c.source_path AS "sourcePath",
+            c.cwd, c.started_at AS "startedAt", c.updated_at AS "updatedAt",
+            c.imported_at AS "importedAt",
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messageCount
+     FROM conversations c`
+
 export function listConversations(db: Db, projectId: string): ConversationRow[] {
   return db.all<ConversationRow>(
-    `SELECT c.id, c.project_id AS "projectId", c.agent_id AS "agentId",
-            c.external_id AS "externalId", c.title, c.source_path AS "sourcePath",
-            c.started_at AS "startedAt", c.imported_at AS "importedAt",
-            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messageCount
-     FROM conversations c WHERE c.project_id = ? ORDER BY c.imported_at DESC`,
+    `${CONVERSATION_SELECT} WHERE c.project_id = ? ORDER BY COALESCE(c.updated_at, c.started_at, c.imported_at) DESC`,
     [projectId]
+  )
+}
+
+export interface RecentConversationsFilter {
+  projectId?: string
+  cwdPrefix?: string
+  agentId?: string
+  query?: string
+  sinceDays?: number
+  limit?: number
+}
+
+export function listRecentConversations(
+  db: Db,
+  opts: RecentConversationsFilter = {}
+): ConversationRow[] {
+  const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100)
+  const conds: string[] = []
+  const params: (string | number)[] = []
+
+  if (opts.projectId) {
+    conds.push('c.project_id = ?')
+    params.push(opts.projectId)
+  }
+  if (opts.agentId) {
+    conds.push('c.agent_id = ?')
+    params.push(opts.agentId)
+  }
+  if (opts.sinceDays) {
+    const since = new Date(Date.now() - opts.sinceDays * 86_400_000).toISOString()
+    conds.push('COALESCE(c.updated_at, c.started_at, c.imported_at) >= ?')
+    params.push(since)
+  }
+
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
+  // Fetch a broader set when filtering in JS by normalized cwd or query.
+  const sqlLimit = opts.cwdPrefix || opts.query ? Math.max(limit * 10, 500) : limit
+  const rows = db.all<ConversationRow>(
+    `${CONVERSATION_SELECT} ${where} ORDER BY COALESCE(c.updated_at, c.started_at, c.imported_at) DESC LIMIT ?`,
+    [...params, sqlLimit]
+  )
+
+  const normPrefix = opts.cwdPrefix ? normalizePathForMatch(opts.cwdPrefix) : ''
+  const q = opts.query?.trim().toLowerCase() ?? ''
+
+  return rows
+    .filter((r) => {
+      if (normPrefix) {
+        const c = normalizePathForMatch(r.cwd ?? '')
+        if (!c || (c !== normPrefix && !c.startsWith(`${normPrefix}/`))) return false
+      }
+      if (q) {
+        const hay = `${r.title ?? ''}\n${r.cwd ?? ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+    .slice(0, limit)
+}
+
+export function getConversation(db: Db, idOrExternalId: string): ConversationRow | null {
+  return (
+    db.get<ConversationRow>(
+      `${CONVERSATION_SELECT} WHERE c.id = ? OR c.external_id = ? LIMIT 1`,
+      [idOrExternalId, idOrExternalId]
+    ) ?? null
   )
 }
 
@@ -141,4 +213,99 @@ export function listMessages(db: Db, conversationId: string): MessageRow[] {
      FROM messages WHERE conversation_id = ? ORDER BY sequence`,
     [conversationId]
   )
+}
+
+export interface MessageSliceOptions {
+  mode?: 'tail' | 'head'
+  limit?: number
+  offset?: number
+  includeTools?: boolean
+  maxCharsPerMessage?: number
+}
+
+export interface SlicedMessage {
+  id: string
+  role: string
+  content: string
+  sequence: number
+  timestamp: string | null
+  truncated?: boolean
+}
+
+export interface MessageSliceResult {
+  totalMessages: number
+  returnedCount: number
+  hasMoreBefore: boolean
+  hasMoreAfter: boolean
+  messages: SlicedMessage[]
+}
+
+function stripToolLines(content: string): string {
+  const kept = content
+    .split('\n')
+    .filter((line) => {
+      const t = line.trim()
+      if (/^\[tool\s+.+?\]/.test(t)) return false
+      if (/^→\s/.test(t) || t === '→') return false
+      return true
+    })
+    .join('\n')
+    .trim()
+  return kept || '[tool calls omitted; pass include_tools=true to inspect]'
+}
+
+export function listMessagesSlice(
+  db: Db,
+  conversationId: string,
+  opts: MessageSliceOptions = {}
+): MessageSliceResult {
+  const mode = opts.mode ?? 'tail'
+  const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100)
+  const offset = Math.max(opts.offset ?? 0, 0)
+  const includeTools = opts.includeTools === true
+  const maxChars = Math.min(Math.max(opts.maxCharsPerMessage ?? 4000, 200), 20_000)
+
+  const totalRow = db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?',
+    [conversationId]
+  )
+  const totalMessages = totalRow?.n ?? 0
+
+  const rawRows = db.all<MessageRow>(
+    `SELECT id, role, content, sequence, timestamp
+     FROM messages WHERE conversation_id = ?
+     ORDER BY sequence ${mode === 'tail' ? 'DESC' : 'ASC'}
+     LIMIT ? OFFSET ?`,
+    [conversationId, limit, offset]
+  )
+  const ordered = mode === 'tail' ? [...rawRows].reverse() : rawRows
+
+  const messages: SlicedMessage[] = ordered.map((m) => {
+    let text = m.content ?? ''
+    if (!includeTools && text) {
+      text = stripToolLines(text)
+    }
+    let truncated = false
+    if (text.length > maxChars) {
+      const origLen = text.length
+      text = `${text.slice(0, maxChars)}\n… [truncated, original length ${origLen} chars]`
+      truncated = true
+    }
+    return truncated
+      ? { id: m.id, role: m.role, content: text, sequence: m.sequence, timestamp: m.timestamp, truncated }
+      : { id: m.id, role: m.role, content: text, sequence: m.sequence, timestamp: m.timestamp }
+  })
+
+  const hasMoreBefore =
+    mode === 'tail' ? offset + rawRows.length < totalMessages : offset > 0
+  const hasMoreAfter =
+    mode === 'tail' ? offset > 0 : offset + rawRows.length < totalMessages
+
+  return {
+    totalMessages,
+    returnedCount: messages.length,
+    hasMoreBefore,
+    hasMoreAfter,
+    messages
+  }
 }

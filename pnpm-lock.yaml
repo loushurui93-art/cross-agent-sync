@@ -283,6 +283,9 @@ importers:
 
   packages/mcp-server:
     dependencies:
+      '@cross-agent-sync/conversation':
+        specifier: workspace:*
+        version: link:../conversation
       '@cross-agent-sync/core':
         specifier: workspace:*
         version: link:../core

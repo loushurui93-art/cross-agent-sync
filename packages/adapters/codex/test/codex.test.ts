@@ -15,11 +15,11 @@ beforeEach(() => {
 
 const CFG = {
   dbPath: 'C:/data/cas.db',
-  projectId: '2363e5c4-a254-4888-ba88-1e7abe25b3cb',
   agentId: 'codex',
   serverEntry: 'C:/srv/dist/start.js'
 }
-const SECTION = '[mcp_servers.cross-agent-sync-2363e5c4]'
+const GLOBAL_SECTION = '[mcp_servers.cross-agent-sync]'
+const LEGACY_PID = '2363e5c4-a254-4888-ba88-1e7abe25b3cb'
 
 describe('codex adapter', () => {
   it('detects installation by the .codex home', () => {
@@ -28,7 +28,7 @@ describe('codex adapter', () => {
     expect(createCodexAdapter({ home: join(chome, 'missing') }).detectInstallation()).toBe(false)
   })
 
-  it('appends a per-project section, preserving everything else', () => {
+  it('appends a single global section, preserving everything else', () => {
     mkdirSync(chome, { recursive: true })
     const original =
       '# user comment\nmodel = "gpt-5.2"\n\n[mcp_servers.node_repl]\ncommand = "node"\nargs = ["x"]\n'
@@ -41,47 +41,51 @@ describe('codex adapter', () => {
     expect(saved).toContain('# user comment')
     expect(saved).toContain('model = "gpt-5.2"')
     expect(saved).toContain('[mcp_servers.node_repl]')
-    expect(saved).toContain(SECTION)
-    expect(saved).toContain(`CAS_PROJECT_ID = "${CFG.projectId}"`)
-    expect(a.mcpConfigStatus(root, CFG.projectId).configured).toBe(true)
+    expect(saved).toContain(GLOBAL_SECTION)
+    expect(saved).toContain(`CAS_DB_PATH = "${CFG.dbPath}"`)
+    expect(saved).not.toContain('CAS_PROJECT_ID')
+    expect(a.mcpConfigStatus(root).configured).toBe(true)
   })
 
-  it('two projects coexist as separate sections', () => {
-    mkdirSync(chome, { recursive: true })
-    const a = createCodexAdapter({ home: chome })
-    applyWrite(a.planMcpConfig(root, CFG))
-    applyWrite(a.planMcpConfig(root, { ...CFG, projectId: '99aaaaaaa-0000-0000-0000-00000000000' }))
-    const saved = readFileSync(join(chome, 'config.toml'), 'utf8')
-    expect(hasSection(saved, 'mcp_servers.cross-agent-sync-2363e5c4')).toBe(true)
-    expect(hasSection(saved, 'mcp_servers.cross-agent-sync-99aaaaaa')).toBe(true)
-  })
-
-  it('replaces only our section on reconfigure and drops the legacy one', () => {
+  it('replaces global section and auto-cleans legacy per-project sections', () => {
     mkdirSync(chome, { recursive: true })
     writeFileSync(
       join(chome, 'config.toml'),
-      '[mcp_servers.cross-agent-sync]\ncommand = "old"\n\n[mcp_servers.other]\ncommand = "y"\n',
+      '[mcp_servers.cross-agent-sync-2363e5c4]\ncommand = "old"\n\n[mcp_servers.cross-agent-sync-99aaaaaa]\ncommand = "old2"\n\n[mcp_servers.other]\ncommand = "y"\n',
       'utf8'
     )
     const a = createCodexAdapter({ home: chome })
+    expect(a.mcpConfigStatus(root).detail).toContain('2 条旧版每项目配置')
+
     const plan = a.planMcpConfig(root, { ...CFG, serverEntry: 'C:/new/start.js' })
     const res = applyWrite(plan)
     const saved = readFileSync(join(chome, 'config.toml'), 'utf8')
     expect(saved).toContain('C:/new/start.js')
     expect(saved).not.toContain('"old"')
-    expect(saved).not.toContain('[mcp_servers.cross-agent-sync]')
-    expect(saved).toContain(SECTION)
+    expect(saved).not.toContain('cross-agent-sync-2363e5c4')
+    expect(saved).not.toContain('cross-agent-sync-99aaaaaa')
+    expect(saved).toContain(GLOBAL_SECTION)
     expect(saved).toContain('[mcp_servers.other]')
     expect(readFileSync(res.backupPath!, 'utf8')).toContain('"old"')
   })
 
-  it('removeMcpConfig deletes the section cleanly', () => {
+  it('removeMcpConfig with projectId keeps global section and removes only legacy section', () => {
     mkdirSync(chome, { recursive: true })
     const a = createCodexAdapter({ home: chome })
     applyWrite(a.planMcpConfig(root, CFG))
-    a.removeMcpConfig(root, CFG.projectId)
-    const saved = readFileSync(join(chome, 'config.toml'), 'utf8')
-    expect(hasSection(saved, 'mcp_servers.cross-agent-sync-2363e5c4')).toBe(false)
+    const withLegacy =
+      readFileSync(join(chome, 'config.toml'), 'utf8') +
+      '\n[mcp_servers.cross-agent-sync-2363e5c4]\ncommand = "old"\n'
+    writeFileSync(join(chome, 'config.toml'), withLegacy, 'utf8')
+
+    a.removeMcpConfig(root, LEGACY_PID)
+    const afterProj = readFileSync(join(chome, 'config.toml'), 'utf8')
+    expect(hasSection(afterProj, 'mcp_servers.cross-agent-sync-2363e5c4')).toBe(false)
+    expect(hasSection(afterProj, 'mcp_servers.cross-agent-sync')).toBe(true)
+
+    a.removeMcpConfig()
+    const afterAll = readFileSync(join(chome, 'config.toml'), 'utf8')
+    expect(hasSection(afterAll, 'mcp_servers.cross-agent-sync')).toBe(false)
   })
 
   it('section primitives: replace/remove keep surrounding content', () => {

@@ -1,7 +1,11 @@
 /**
- * Agent onboarding IPC: adapters for ZCode, Codex & Claude Code, preview/apply with
- * content-hash confirmation (the UI previews a plan; apply re-plans and
+ * Agent onboarding IPC: adapters for ZCode, Codex & Claude Code, preview/apply
+ * with content-hash confirmation (the UI previews a plan; apply re-plans and
  * refuses when the file changed in between).
+ *
+ * Stage 1: MCP runs as a single global `cross-agent-sync` server per agent
+ * (no `projectId` required); rules files (`AGENTS.md` / `CLAUDE.md`) stay
+ * per-project.
  */
 
 import { createHash } from 'node:crypto'
@@ -36,14 +40,10 @@ export function serverEntry(): string {
   return join(root, 'packages', 'mcp-server', 'dist', 'start.js')
 }
 
-/** Build the MCP server launch config for a project (used by onboarding + doctor). */
-export function mcpConfigFor(
-  projectId: string,
-  agentId: AgentKind
-): Parameters<AgentAdapter['planMcpConfig']>[1] {
+/** Build the global MCP server launch config for an agent (used by onboarding + doctor). */
+export function mcpConfigFor(agentId: AgentKind): Parameters<AgentAdapter['planMcpConfig']>[1] {
   return {
     dbPath: join(app.getPath('userData'), 'cross-agent-sync.db'),
-    projectId,
     agentId,
     serverEntry: serverEntry(),
     // process.execPath is electron.exe in dev AND packaged — always run the
@@ -53,32 +53,33 @@ export function mcpConfigFor(
   }
 }
 
-export function agentsStatus(projectId: string): unknown {
-  const p = core.getProject(db(), projectId)
+export function agentsStatus(projectId?: string): unknown {
+  const p = projectId ? core.getProject(db(), projectId) : null
   return {
-    project: { id: p.id, name: p.name, rootPath: p.rootPath },
+    project: p ? { id: p.id, name: p.name, rootPath: p.rootPath } : null,
     agents: (Object.keys(adapters) as AgentKind[]).map((id) => {
       const a = adapters[id]
-      const rulesPath = a.rulesFile(p.rootPath).path
+      const rulesPath = p ? a.rulesFile(p.rootPath).path : ''
       return {
         id,
         displayName: a.displayName,
         installed: a.detectInstallation(),
         rulesPath,
-        rulesWritten: existsSync(rulesPath),
-        mcp: a.mcpConfigStatus(p.rootPath, projectId)
+        rulesWritten: rulesPath ? existsSync(rulesPath) : false,
+        mcp: a.mcpConfigStatus(p?.rootPath, p?.id)
       }
     })
   }
 }
 
-/** Remove this project's MCP entries from every agent config (guarded). */
-export function cleanupMcpConfigs(projectId: string): void {
-  let rootPath = ''
-  try {
-    rootPath = core.getProject(db(), projectId).rootPath
-  } catch {
-    /* project already gone — file-scoped adapters just no-op */
+/** Remove legacy per-project MCP entries (global server remains intact). */
+export function cleanupMcpConfigs(projectId: string, rootPath = ''): void {
+  if (!rootPath) {
+    try {
+      rootPath = core.getProject(db(), projectId).rootPath
+    } catch {
+      /* project already gone — user-level adapters still clean legacy keys */
+    }
   }
   for (const a of Object.values(adapters)) {
     try {
@@ -89,14 +90,18 @@ export function cleanupMcpConfigs(projectId: string): void {
   }
 }
 
-/** ZCode and Codex read the same root AGENTS.md — one plan serves both. */
-export function planRules(projectId: string): WritePlan {
+/** ZCode and Codex read root `AGENTS.md`; Claude Code reads `CLAUDE.md` (`@AGENTS.md`). */
+export function planRules(projectId: string, agentId?: AgentKind): WritePlan {
   const p = core.getProject(db(), projectId)
-  return planWrite(adapters.zcode.rulesFile(p.rootPath))
+  const file =
+    agentId === 'claude-code'
+      ? adapters['claude-code'].rulesFile(p.rootPath)
+      : adapters.zcode.rulesFile(p.rootPath)
+  return planWrite(file)
 }
 
-export function applyRules(projectId: string, expectedHash: string): unknown {
-  const plan = planRules(projectId)
+export function applyRules(projectId: string, expectedHash: string, agentId?: AgentKind): unknown {
+  const plan = planRules(projectId, agentId)
   if (hash(plan.next) !== expectedHash) {
     throw appError('INVALID_INPUT', 'file changed since preview; review the new diff')
   }
@@ -107,29 +112,29 @@ export function applyRules(projectId: string, expectedHash: string): unknown {
     action: 'agent.rulesWritten',
     targetType: 'file',
     targetId: plan.target,
-    details: { backup: res.backupPath }
+    details: { agent: agentId ?? 'shared', backup: res.backupPath }
   })
   return res
 }
 
-export function planMcp(projectId: string, agentId: AgentKind): WritePlan {
-  const p = core.getProject(db(), projectId)
-  return adapters[agentId].planMcpConfig(p.rootPath, mcpConfigFor(projectId, agentId))
+export function planMcp(agentId: AgentKind, projectId?: string): WritePlan {
+  const rootPath = projectId ? core.getProject(db(), projectId).rootPath : ''
+  return adapters[agentId].planMcpConfig(rootPath, mcpConfigFor(agentId))
 }
 
-export function applyMcp(projectId: string, agentId: AgentKind, expectedHash: string): unknown {
-  const plan = planMcp(projectId, agentId)
+export function applyMcp(agentId: AgentKind, expectedHash: string, projectId?: string): unknown {
+  const plan = planMcp(agentId, projectId)
   if (hash(plan.next) !== expectedHash) {
     throw appError('INVALID_INPUT', 'config changed since preview; review the new diff')
   }
   const res = applyWrite(plan)
   core.logAudit(db(), {
-    projectId,
+    projectId: projectId ?? undefined,
     actorType: 'user',
     action: 'agent.mcpConfigured',
     targetType: 'file',
     targetId: plan.target,
-    details: { agent: agentId, backup: res.backupPath }
+    details: { agent: agentId, scope: 'global', backup: res.backupPath }
   })
   return res
 }

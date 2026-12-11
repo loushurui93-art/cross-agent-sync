@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDatabase, type Db } from '@cross-agent-sync/database'
@@ -7,6 +7,7 @@ import {
   createProject,
   removeProject,
   listProjects,
+  resolveProjectByPath,
   saveContext,
   readContext,
   hasExternalChange,
@@ -68,14 +69,38 @@ describe('projects', () => {
       createProject(db, { name: 'x', rootPath: join(root, 'nope') })
     ).toThrow(/not a directory/)
   })
+
+  it('resolves managed projects by exact path, subdir, and rejects unregistered paths', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'cas-resolve-'))
+    const nested = join(parent, 'packages', 'sub')
+    mkdirSync(nested, { recursive: true })
+    const pParent = createProject(db, { name: 'parent', rootPath: parent })
+    const pNested = createProject(db, { name: 'nested', rootPath: nested })
+
+    expect(resolveProjectByPath(db, parent)?.id).toBe(pParent.id)
+    expect(resolveProjectByPath(db, join(parent, 'src'))?.id).toBe(pParent.id)
+    // Longest matching project wins for nested repos
+    expect(resolveProjectByPath(db, join(nested, 'index.ts'))?.id).toBe(pNested.id)
+    expect(resolveProjectByPath(db, join(tmpdir(), 'unregistered-xyz-123'))).toBeNull()
+  })
 })
 
 describe('context', () => {
-  it('round-trips a save with version bump', () => {
+  it('round-trips a save with version bump and agent attribution', () => {
     const id = createProject(db, { name: 'demo', rootPath: root }).id
-    const saved = saveContext(db, { projectId: id, type: 'overview', content: '# updated' })
+    const saved = saveContext(db, {
+      projectId: id,
+      type: 'overview',
+      content: '# updated',
+      actor: { type: 'agent', id: 'codex' }
+    })
     expect(saved.version).toBe(2)
     expect(readContext(db, id, 'overview').content).toBe('# updated')
+    const audit = db.get<{ actorType: string; actorId: string | null }>(
+      'SELECT actor_type AS "actorType", actor_id AS "actorId" FROM audit_logs ORDER BY created_at DESC LIMIT 1'
+    )
+    expect(audit?.actorType).toBe('agent')
+    expect(audit?.actorId).toBe('codex')
   })
 
   it('detects external edits and refuses to clobber them', () => {

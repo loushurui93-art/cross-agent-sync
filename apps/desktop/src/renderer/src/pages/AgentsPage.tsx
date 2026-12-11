@@ -6,8 +6,9 @@ interface PendingPlan {
   title: string
   plan: WritePlan
   hash: string
-  /** null for the shared rules file */
-  agentId: string | null
+  /** null = global MCP config; string = agentId/shared for rules */
+  kind: 'mcp' | 'rules'
+  agentId?: string
 }
 
 async function sha256Hex(s: string): Promise<string> {
@@ -23,11 +24,10 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!active) return
     let cancelled = false
     ;(async () => {
       try {
-        const s = await api.agents.status(active.id)
+        const s = await api.agents.status(active?.id)
         if (!cancelled) setStatus(s)
       } catch (e) {
         if (!cancelled) setMessage(String(e))
@@ -38,24 +38,25 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
     }
   }, [active])
 
-  if (!active) {
-    return <div className="p-6 text-sm text-neutral-500">先在项目页选择或导入一个项目。</div>
-  }
-
-  const preview = async (title: string, plan: WritePlan, agentId: string | null): Promise<void> => {
-    setPending({ title, plan, hash: await sha256Hex(plan.next), agentId })
+  const preview = async (
+    title: string,
+    plan: WritePlan,
+    kind: 'mcp' | 'rules',
+    agentId?: string
+  ): Promise<void> => {
+    setPending({ title, plan, hash: await sha256Hex(plan.next), kind, agentId })
   }
 
   const apply = async (): Promise<void> => {
     if (!pending) return
     try {
       const res =
-        pending.agentId === null
-          ? await api.agents.applyRules(active.id, pending.hash)
-          : await api.agents.applyMcp(active.id, pending.agentId, pending.hash)
+        pending.kind === 'rules'
+          ? await api.agents.applyRules(active!.id, pending.hash, pending.agentId)
+          : await api.agents.applyMcp(pending.agentId!, pending.hash, active?.id)
       setMessage(`已写入 ${res.target}${res.backupPath ? `（原文件备份：${res.backupPath}）` : ''}`)
       setPending(null)
-      setStatus(await api.agents.status(active.id))
+      setStatus(await api.agents.status(active?.id))
     } catch (e) {
       setMessage(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
       setPending(null)
@@ -66,8 +67,8 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
     <div className="p-6">
       <h1 className="mb-1 text-xl font-semibold">Agent 接入</h1>
       <p className="mb-5 text-xs text-neutral-500">
-        让 ZCode、Codex 与 Claude Code 通过共享规则文件（AGENTS.md）和本地 MCP 服务器访问「
-        {active.name}」的上下文。所有写入都会先预览差异，原文件自动备份。
+        全局 MCP 只需配置一次即可在所有项目中跨 Agent 同步上下文与历史对话；规则文件按项目生成。
+        所有写入都会先预览差异，原文件自动备份。
       </p>
 
       {message && (
@@ -76,60 +77,106 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
         </div>
       )}
 
-      <button
-        onClick={async () => {
-          try {
-            await preview('AGENTS.md（共享规则文件）', await api.agents.planRules(active.id), null)
-          } catch (e) {
-            setMessage(String(e))
-          }
-        }}
-        className="mb-5 rounded bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500"
-      >
-        生成 / 更新 AGENTS.md
-      </button>
-
-      <div className="space-y-3">
-        {status?.agents.map((a) => (
-          <div key={a.id} className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-            <div className="flex items-center justify-between">
-              <div className="text-sm font-medium">{a.displayName}</div>
-              <div className="flex gap-2 text-xs">
-                <Badge ok={a.installed} label={a.installed ? '已安装' : '未检测到'} />
-                <Badge ok={a.rulesWritten} label={a.rulesWritten ? '规则已就绪' : '规则未写入'} />
-                <Badge
-                  ok={a.mcp.configured}
-                  label={a.mcp.configured ? 'MCP 已配置' : 'MCP 未配置'}
-                />
+      <div className="mb-6">
+        <div className="mb-2 text-sm font-medium text-neutral-200">
+          全局 MCP 接入（一次性配置，所有项目通用）
+        </div>
+        <div className="space-y-3">
+          {status?.agents.map((a) => (
+            <div key={a.id} className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-medium">{a.displayName}</div>
+                <div className="flex gap-2 text-xs">
+                  <Badge ok={a.installed} label={a.installed ? '已安装' : '未检测到'} />
+                  <Badge
+                    ok={a.mcp.configured}
+                    label={a.mcp.configured ? '全局 MCP 已配置' : '全局 MCP 未配置'}
+                  />
+                  {active && (
+                    <Badge
+                      ok={a.rulesWritten}
+                      label={a.rulesWritten ? '规则已就绪' : '规则未写入'}
+                    />
+                  )}
+                </div>
               </div>
+              <div className="mt-2 text-xs text-neutral-500">
+                MCP 配置文件：{a.mcp.path}
+                {a.mcp.detail && <div className="mt-1 text-amber-400">⚠ {a.mcp.detail}</div>}
+              </div>
+              <button
+                disabled={!a.installed}
+                onClick={async () => {
+                  try {
+                    await preview(
+                      `${a.displayName} 全局 MCP 配置`,
+                      await api.agents.planMcp(a.id, active?.id),
+                      'mcp',
+                      a.id
+                    )
+                  } catch (e) {
+                    setMessage(String(e))
+                  }
+                }}
+                className="mt-3 rounded bg-neutral-800 px-3 py-1.5 text-xs hover:bg-neutral-700 disabled:opacity-40"
+              >
+                配置 / 更新 {a.displayName} 全局 MCP
+              </button>
             </div>
-            <div className="mt-2 text-xs text-neutral-500">
-              MCP 配置文件：{a.mcp.path}
-              {a.mcp.shadowed && (
-                <span className="ml-1 text-amber-400">
-                  ⚠ 用户级配置存在同名服务器，会覆盖项目级：{a.mcp.shadowedBy}
-                </span>
-              )}
+          ))}
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
+        <div className="mb-1 text-sm font-medium text-neutral-200">当前项目规则文件</div>
+        {active ? (
+          <>
+            <p className="mb-3 text-xs text-neutral-500">
+              为「{active.name}」（{active.rootPath}）生成共享工作规则：ZCode 与 Codex 读取{' '}
+              <code>AGENTS.md</code>，Claude Code 读取 <code>CLAUDE.md</code>（通过{' '}
+              <code>@AGENTS.md</code> 自动引用）。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={async () => {
+                  try {
+                    await preview(
+                      'AGENTS.md（ZCode / Codex 共享规则文件）',
+                      await api.agents.planRules(active.id),
+                      'rules'
+                    )
+                  } catch (e) {
+                    setMessage(String(e))
+                  }
+                }}
+                className="rounded bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500"
+              >
+                生成 / 更新 AGENTS.md
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    await preview(
+                      'CLAUDE.md（Claude Code 规则文件，引用 AGENTS.md）',
+                      await api.agents.planRules(active.id, 'claude-code'),
+                      'rules',
+                      'claude-code'
+                    )
+                  } catch (e) {
+                    setMessage(String(e))
+                  }
+                }}
+                className="rounded bg-neutral-800 px-4 py-2 text-sm font-medium hover:bg-neutral-700"
+              >
+                生成 / 更新 CLAUDE.md
+              </button>
             </div>
-            <button
-              disabled={!a.installed}
-              onClick={async () => {
-                try {
-                  await preview(
-                    `${a.displayName} MCP 配置`,
-                    await api.agents.planMcp(active.id, a.id),
-                    a.id
-                  )
-                } catch (e) {
-                  setMessage(String(e))
-                }
-              }}
-              className="mt-3 rounded bg-neutral-800 px-3 py-1.5 text-xs hover:bg-neutral-700 disabled:opacity-40"
-            >
-              配置 {a.displayName} 的 MCP
-            </button>
+          </>
+        ) : (
+          <div className="text-xs text-neutral-500">
+            先在项目页选择或导入一个项目，即可为该项目生成 AGENTS.md / CLAUDE.md。
           </div>
-        ))}
+        )}
       </div>
 
       {pending && (

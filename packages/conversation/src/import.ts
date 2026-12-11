@@ -6,7 +6,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import type { Db } from '@cross-agent-sync/database'
-import { nowIso } from '@cross-agent-sync/shared'
+import { GLOBAL_PROJECT_ID, nowIso } from '@cross-agent-sync/shared'
 import { messagePlainText, PARSER_VERSION, type NormalizedConversation } from './model'
 
 export const AGENT_IDS = ['zcode', 'codex', 'claude-code'] as const
@@ -47,6 +47,15 @@ export interface ImportOutcome {
   reason?: 'already-imported' | 'updated' | 'empty'
 }
 
+function updatedAtIso(conv: NormalizedConversation): string {
+  let ms = conv.updatedAt ?? 0
+  for (const m of conv.messages) {
+    if (m.timestamp && m.timestamp > ms) ms = m.timestamp
+  }
+  if (!ms && conv.startedAt) ms = conv.startedAt
+  return ms ? new Date(ms).toISOString() : nowIso()
+}
+
 export function importConversation(
   db: Db,
   projectId: string,
@@ -57,22 +66,41 @@ export function importConversation(
   if (conv.messages.length === 0) return { imported: false, reason: 'empty' }
 
   const hash = sourceHash(conv)
-  const existing = db.get<{ id: string; sourceHash: string | null }>(
-    'SELECT id, source_hash AS "sourceHash" FROM conversations WHERE agent_id = ? AND external_id = ?',
+  const updatedIso = updatedAtIso(conv)
+  const existing = db.get<{
+    id: string
+    projectId: string
+    sourceHash: string | null
+    cwd: string | null
+    updatedAt: string | null
+  }>(
+    'SELECT id, project_id AS "projectId", source_hash AS "sourceHash", cwd, updated_at AS "updatedAt" ' +
+      'FROM conversations WHERE agent_id = ? AND external_id = ?',
     [agentId, conv.externalId]
   )
+  const nextProjectId =
+    existing && existing.projectId !== GLOBAL_PROJECT_ID ? existing.projectId : projectId
+
   if (existing) {
-    if (existing.sourceHash === hash) return { imported: false, reason: 'already-imported' }
+    if (existing.sourceHash === hash) {
+      if (existing.projectId !== nextProjectId || (!existing.cwd && conv.cwd) || !existing.updatedAt) {
+        db.run(
+          'UPDATE conversations SET project_id = ?, cwd = COALESCE(?, cwd), updated_at = COALESCE(?, updated_at) WHERE id = ?',
+          [nextProjectId, conv.cwd ?? null, updatedIso, existing.id]
+        )
+      }
+      return { imported: false, reason: 'already-imported', conversationId: existing.id }
+    }
     // source grew since the last import (sessions are append-only): replace
-    replaceConversationRows(db, existing.id, conv, hash)
+    replaceConversationRows(db, existing.id, nextProjectId, conv, hash, updatedIso)
     return { imported: true, updated: true, reason: 'updated', conversationId: existing.id }
   }
 
   const conversationId = randomUUID()
   db.transaction(() => {
     db.run(
-      'INSERT INTO conversations (id, project_id, agent_id, external_id, title, source_path, started_at, imported_at, source_hash) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, title, source_path, cwd, started_at, updated_at, imported_at, source_hash) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         conversationId,
         projectId,
@@ -80,7 +108,9 @@ export function importConversation(
         conv.externalId,
         conv.title ?? null,
         conv.sourcePath,
+        conv.cwd ?? null,
         conv.startedAt ? new Date(conv.startedAt).toISOString() : null,
+        updatedIso,
         nowIso(),
         hash
       ]
@@ -93,18 +123,23 @@ export function importConversation(
 function replaceConversationRows(
   db: Db,
   conversationId: string,
+  projectId: string,
   conv: NormalizedConversation,
-  hash: string
+  hash: string,
+  updatedIso: string
 ): void {
   db.transaction(() => {
     db.run('DELETE FROM messages WHERE conversation_id = ?', [conversationId])
     db.run(
-      'UPDATE conversations SET title = ?, source_hash = ?, imported_at = ?, started_at = ? WHERE id = ?',
+      'UPDATE conversations SET project_id = ?, title = ?, cwd = COALESCE(?, cwd), source_hash = ?, imported_at = ?, started_at = ?, updated_at = ? WHERE id = ?',
       [
+        projectId,
         conv.title ?? null,
+        conv.cwd ?? null,
         hash,
         nowIso(),
         conv.startedAt ? new Date(conv.startedAt).toISOString() : null,
+        updatedIso,
         conversationId
       ]
     )

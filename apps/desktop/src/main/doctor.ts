@@ -1,8 +1,8 @@
 /**
- * Health self-check (doctor): environment, agent detection, per-project MCP
- * config presence, and a REAL MCP handshake (spawn the server exactly like
- * the agents do, initialize, list tools). Findings are grouped and rendered
- * on the Settings page.
+ * Health self-check (doctor): environment, agent detection, global MCP
+ * config presence, and a REAL MCP handshake (spawn the global server exactly
+ * like the agents do, initialize, list tools). Findings are grouped and
+ * rendered on the Settings page.
  */
 
 import { spawn } from 'node:child_process'
@@ -22,17 +22,13 @@ export interface Finding {
   detail?: string
 }
 
-function spawnMcpCheck(
-  projectId: string,
-  agentId: AgentKind
-): Promise<{ tools: number | null; error?: string }> {
-  const cfg = mcpConfigFor(projectId, agentId)
+function spawnMcpCheck(agentId: AgentKind): Promise<{ tools: number | null; error?: string }> {
+  const cfg = mcpConfigFor(agentId)
   const child = spawn(cfg.nodePath ?? process.execPath, [cfg.serverEntry], {
     env: {
       ...(process.env as Record<string, string>),
       ...(cfg.extraEnv ?? {}),
       CAS_DB_PATH: cfg.dbPath,
-      CAS_PROJECT_ID: cfg.projectId,
       CAS_AGENT_ID: cfg.agentId
     },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -128,11 +124,12 @@ export async function runDoctor(): Promise<Finding[]> {
     status: projects.length > 0 ? 'ok' : 'warn',
     detail:
       projects.length === 0
-        ? '还没有项目——先在项目页导入一个目录'
+        ? '还没有项目——可直接在会话里查询全部历史，或在项目页导入工作目录'
         : projects.map((p) => p.name).join('、')
   })
 
-  // agents ---------------------------------------------------------------
+  // agents + global MCP config + REAL handshake --------------------------
+  const first = projects[0]
   for (const kind of AGENT_KINDS) {
     const a = adapters[kind]
     const installed = a.detectInstallation()
@@ -142,35 +139,31 @@ export async function runDoctor(): Promise<Finding[]> {
       status: installed ? 'ok' : 'warn',
       detail: installed ? '本机检测到' : '未检测到安装'
     })
-  }
+    if (!installed) continue
 
-  // per-project MCP config + REAL handshake -------------------------------
-  const first = projects[0]
-  if (first) {
-    for (const kind of AGENT_KINDS) {
-      const a = adapters[kind]
-      if (!a.detectInstallation()) continue
-      const st = a.mcpConfigStatus(first.rootPath, first.id)
+    const st = a.mcpConfigStatus(first?.rootPath, first?.id)
+    findings.push({
+      group: 'MCP 配置',
+      name: `${a.displayName} · 全局 MCP`,
+      status: st.configured ? (st.detail ? 'warn' : 'ok') : 'warn',
+      detail: st.configured
+        ? st.detail
+          ? `${st.path}（${st.detail}）`
+          : st.path
+        : `未配置全局 MCP——去 Agent 接入页点一次「配置 ${a.displayName} 全局 MCP」`
+    })
+
+    if (st.configured) {
+      const r = await spawnMcpCheck(kind)
       findings.push({
-        group: 'MCP 配置',
-        name: `${a.displayName} · ${first.name}`,
-        status: st.configured ? 'ok' : 'warn',
-        detail: st.configured
-          ? st.path
-          : `未配置——去 Agent 接入页点一次「配置 ${a.displayName} 的 MCP」`
+        group: 'MCP 连通',
+        name: `${a.displayName} 服务器握手`,
+        status: r.tools !== null ? 'ok' : 'fail',
+        detail:
+          r.tools !== null
+            ? `握手成功，暴露 ${r.tools} 个工具（全局多项目模式）`
+            : `握手失败：${r.error ?? 'unknown'}`
       })
-      if (st.configured) {
-        const r = await spawnMcpCheck(first.id, kind)
-        findings.push({
-          group: 'MCP 连通',
-          name: `${a.displayName} 服务器握手`,
-          status: r.tools !== null ? 'ok' : 'fail',
-          detail:
-            r.tools !== null
-              ? `握手成功，暴露 ${r.tools} 个工具`
-              : `握手失败：${r.error ?? 'unknown'}`
-        })
-      }
     }
   }
 

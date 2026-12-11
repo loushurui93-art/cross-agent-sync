@@ -14,6 +14,12 @@ import { z } from 'zod'
 export const AGENT_KINDS = ['zcode', 'codex', 'claude-code'] as const
 export type AgentKind = (typeof AGENT_KINDS)[number]
 
+/** Sentinel project_id for conversations not matched to any managed project. */
+export const GLOBAL_PROJECT_ID = '__global__'
+
+/** Single global MCP server name used across all agents (Stage 1). */
+export const GLOBAL_SERVER_NAME = 'cross-agent-sync'
+
 /** Task statuses (guide §7.2 `tasks`). */
 export const TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done', 'cancelled'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
@@ -38,6 +44,7 @@ export const ProjectCreateSchema = z.object({
 export type ProjectCreateInput = z.infer<typeof ProjectCreateSchema>
 
 export const ProjectIdSchema = z.object({ projectId: z.string().min(1) })
+export const OptionalProjectIdSchema = z.object({ projectId: z.string().min(1).optional() })
 
 export const ContextTypeSchema = z.enum(CONTEXT_TYPES)
 
@@ -90,12 +97,19 @@ export const ConversationMessagesSchema = z.object({
   conversationId: z.string().min(1)
 })
 
-/** Apply the AGENTS.md plan previewed earlier (hash must still match). */
-export const RulesApplySchema = ProjectIdSchema.extend({
+/** Apply the AGENTS.md / CLAUDE.md plan previewed earlier (hash must still match). */
+export const RulesPlanSchema = ProjectIdSchema.extend({
+  agentId: AgentKindSchema.optional()
+})
+
+export const RulesApplySchema = RulesPlanSchema.extend({
   expectedHash: z.string().min(8)
 })
 
-export const McpPlanSchema = ProjectIdSchema.extend({ agentId: AgentKindSchema })
+export const McpPlanSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  agentId: AgentKindSchema
+})
 
 export const AgentActionSchema = McpPlanSchema.extend({
   /** Hash of the previewed plan.next — apply aborts if it changed since. */

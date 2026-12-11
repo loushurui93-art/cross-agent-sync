@@ -5,17 +5,22 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createDatabase, type Db } from '@cross-agent-sync/database'
 import { createProject } from '@cross-agent-sync/core'
+import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
 import {
+  getConversation,
   importConversation,
   importProjectConversations,
   listConversations,
   listMessages,
+  listMessagesSlice,
+  listRecentConversations,
   loadClaudeSession,
   loadCodexThread,
   loadZcodeSession,
   cleanCodexUserText,
   makeTitle,
-  searchMessages
+  searchMessages,
+  syncRecentFromSources
 } from '../src'
 
 let db: Db
@@ -236,6 +241,84 @@ describe('import + dedup + search', () => {
 
     const msgs = listMessages(db, rows[0].id)
     expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(rows[0].cwd).toBe(projectDir)
+    expect(rows[0].updatedAt).toBeTruthy()
+  })
+
+  it('lists recent conversations, resolves by id/externalId, and slices/cleans messages', () => {
+    const convId = importConversation(db, projectId, 'codex', {
+      externalId: 'ext-slice-1',
+      title: 'Slice Test',
+      sourcePath: 'C:/tmp/rollout.jsonl',
+      cwd: projectDir,
+      startedAt: 1760000000000,
+      updatedAt: 1760000050000,
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: 'first question' }], sequence: 0, timestamp: 1760000001000 },
+        {
+          role: 'assistant',
+          parts: [
+            { type: 'tool-call', text: '[tool Bash] ls -la' },
+            { type: 'text', text: 'tool finished cleanly' }
+          ],
+          sequence: 1,
+          timestamp: 1760000002000
+        },
+        { role: 'user', parts: [{ type: 'text', text: 'x'.repeat(500) }], sequence: 2, timestamp: 1760000003000 }
+      ]
+    }).conversationId!
+
+    const found = getConversation(db, 'ext-slice-1')
+    expect(found?.id).toBe(convId)
+    expect(listRecentConversations(db, { cwdPrefix: projectDir })).toHaveLength(1)
+
+    const tail = listMessagesSlice(db, convId, {
+      mode: 'tail',
+      limit: 2,
+      includeTools: false,
+      maxCharsPerMessage: 250
+    })
+    expect(tail.totalMessages).toBe(3)
+    expect(tail.returnedCount).toBe(2)
+    expect(tail.hasMoreBefore).toBe(true)
+    expect(tail.hasMoreAfter).toBe(false)
+    expect(tail.messages[0].content).not.toContain('[tool Bash]')
+    expect(tail.messages[0].content).toContain('tool finished cleanly')
+    expect(tail.messages[1].truncated).toBe(true)
+    expect(tail.messages[1].content).toContain('original length 500 chars')
+  })
+
+  it('live-syncs incrementally across matched projects and __global__', () => {
+    const zhome = mkdtempSync(join(tmpdir(), 'cas-lz-'))
+    mkdirSync(join(zhome, 'cli', 'db'), { recursive: true })
+    seedZcodeDb(join(zhome, 'cli', 'db', 'db.sqlite'), projectDir)
+    seedOtherCwd(zhome) // D:/elsewhere -> __global__
+
+    const chome = mkdtempSync(join(tmpdir(), 'cas-lc-'))
+    writeCodexRolloutIn(chome, projectDir)
+
+    const r1 = syncRecentFromSources(db, { zcodeHome: zhome, codexHome: chome, claudeHome: join(zhome, 'no-claude') })
+    expect(r1.throttled).toBe(false)
+    expect(r1.imported).toBe(3)
+
+    const globalConvs = listRecentConversations(db, { projectId: GLOBAL_PROJECT_ID })
+    expect(globalConvs).toHaveLength(1)
+    expect(globalConvs[0].cwd).toBe('D:/elsewhere')
+
+    // Throttled inside minIntervalMs
+    const r2 = syncRecentFromSources(db, { zcodeHome: zhome, codexHome: chome })
+    expect(r2.throttled).toBe(true)
+
+    // Forced resync skips unchanged conversations
+    const r3 = syncRecentFromSources(db, {
+      zcodeHome: zhome,
+      codexHome: chome,
+      claudeHome: join(zhome, 'no-claude'),
+      force: true
+    })
+    expect(r3.throttled).toBe(false)
+    expect(r3.imported).toBe(0)
+    expect(r3.updated).toBe(0)
   })
 })
 

@@ -15,7 +15,12 @@ describe('database', () => {
   it('applies migrations idempotently', () => {
     const db = makeDb()
     const tags = db.all<{ tag: string }>('SELECT tag FROM schema_migrations ORDER BY tag')
-    expect(tags.length).toBeGreaterThanOrEqual(2)
+    expect(tags.length).toBeGreaterThanOrEqual(5)
+    const cols = db
+      .all<{ name: string }>('PRAGMA table_info(conversations)')
+      .map((c) => c.name)
+    expect(cols).toContain('cwd')
+    expect(cols).toContain('updated_at')
     db.close()
   })
 

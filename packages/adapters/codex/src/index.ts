@@ -1,13 +1,12 @@
 /**
- * Codex adapter.
+ * Codex adapter (Stage 1 Global MCP Hub).
  *
  * Verified facts (cli 0.159.x on this machine, `codex mcp list` checked):
- * - MCP servers live in `~/.codex/config.toml` under `[mcp_servers.<name>]`
- *   with `command`, `args`, `env` (inline table form works).
- * - Per-project section names (`cross-agent-sync-<pid8>`) let several bound
- *   projects coexist in the one global file.
- * - We surgically replace only our own section and never re-serialize the
- *   rest of the TOML (preserves comments/other servers).
+ * - Writes a SINGLE global `[mcp_servers.cross-agent-sync]` section in
+ *   `~/.codex/config.toml` with `command`, `args`, `env`, and auto-cleans
+ *   legacy `[mcp_servers.cross-agent-sync-<pid8>]` sections.
+ * - Surgically replaces only our own sections and preserves all other TOML
+ *   sections and comments byte-for-byte.
  * - Reads `AGENTS.md` at the project root.
  */
 
@@ -15,6 +14,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
+  GLOBAL_SERVER_NAME,
   agentsMdContent,
   applyWrite,
   planWrite,
@@ -27,26 +27,26 @@ import {
 } from '@cross-agent-sync/adapter-common'
 
 export { serverNameFor }
-const LEGACY = 'cross-agent-sync'
+
+const GLOBAL_SECTION = `mcp_servers.${GLOBAL_SERVER_NAME}`
+const LEGACY_SECTION_RE = /^\[mcp_servers\.(cross-agent-sync-[0-9a-f]{8})\]$/i
 
 export interface CodexPaths {
   /** Codex home, defaults to ~/.codex (tests inject a temp dir). */
   home?: string
 }
 
-function sectionNameFor(projectId: string): string {
-  return `mcp_servers.${serverNameFor(projectId)}`
-}
-
 function serverSection(cfg: McpServerConfig): string {
   const envEntries = [
     ...Object.entries(cfg.extraEnv ?? {}).map(([k, v]) => `${k} = ${tomlString(v)}`),
     `CAS_DB_PATH = ${tomlString(cfg.dbPath)}`,
-    `CAS_PROJECT_ID = ${tomlString(cfg.projectId)}`,
     `CAS_AGENT_ID = ${tomlString(cfg.agentId)}`
   ]
+  if (cfg.projectId) {
+    envEntries.push(`CAS_PROJECT_ID = ${tomlString(cfg.projectId)}`)
+  }
   return [
-    `[${sectionNameFor(cfg.projectId)}]`,
+    `[${GLOBAL_SECTION}]`,
     '# managed by cross-agent-sync',
     `command = ${tomlString(cfg.nodePath ?? process.execPath)}`,
     `args = [${tomlString(cfg.serverEntry)}]`,
@@ -89,13 +89,21 @@ export function removeSection(toml: string, section: string): string {
   while (end < lines.length && !/^\s*\[/.test(lines[end])) end++
   while (end < lines.length && lines[end].trim() === '') end++
   const out = [...lines.slice(0, start), ...lines.slice(end)]
-  // avoid leading blank pile-up at EOF
   while (out.length > 0 && out[out.length - 1].trim() === '') out.pop()
-  return `${out.join('\n')}\n`
+  return out.length === 0 ? '' : `${out.join('\n')}\n`
 }
 
 export function hasSection(toml: string, section: string): boolean {
   return sectionBody(toml, section) !== null
+}
+
+function listLegacySections(toml: string): string[] {
+  const found: string[] = []
+  for (const line of toml.split('\n')) {
+    const m = line.trim().match(LEGACY_SECTION_RE)
+    if (m) found.push(`mcp_servers.${m[1]}`)
+  }
+  return found
 }
 
 export function createCodexAdapter(paths: CodexPaths = {}): AgentAdapter {
@@ -118,45 +126,52 @@ export function createCodexAdapter(paths: CodexPaths = {}): AgentAdapter {
       }
     },
 
-    mcpConfigStatus(_projectRoot: string, projectId?: string): McpConfigStatus {
+    mcpConfigStatus(): McpConfigStatus {
       const p = configPath()
       const toml = existsSync(p) ? readFileSync(p, 'utf8') : ''
-      const section = projectId ? sectionNameFor(projectId) : `mcp_servers.${LEGACY}`
+      const body = sectionBody(toml, GLOBAL_SECTION)
+      const isGlobal = body !== null && !body.includes('CAS_PROJECT_ID')
+      const legacy = listLegacySections(toml)
       return {
-        configured: hasSection(toml, section),
+        configured: isGlobal,
         path: p,
-        shadowed: hasSection(toml, `mcp_servers.${LEGACY}`),
-        shadowedBy: hasSection(toml, `mcp_servers.${LEGACY}`) ? p : undefined
+        shadowed: false,
+        detail:
+          legacy.length > 0
+            ? `检测到 ${legacy.length} 条旧版每项目配置，重新配置将自动合并清理`
+            : undefined
       }
     },
 
     planMcpConfig(_projectRoot: string, cfg: McpServerConfig): WritePlan {
       const p = configPath()
       let current = existsSync(p) ? readFileSync(p, 'utf8') : null
-      // drop the legacy fixed-name section on the way through
-      if (current !== null && hasSection(current, `mcp_servers.${LEGACY}`)) {
-        current = removeSection(current, `mcp_servers.${LEGACY}`)
+      let working = current ?? ''
+      for (const sec of listLegacySections(working)) {
+        working = removeSection(working, sec)
       }
-      const next = replaceOrAppendSection(
-        current ?? '',
-        sectionNameFor(cfg.projectId),
-        serverSection(cfg)
-      )
+      const next = replaceOrAppendSection(working, GLOBAL_SECTION, serverSection(cfg))
       return planWrite({
         path: p,
         content: next,
-        description: 'Codex MCP config (~/.codex/config.toml)'
+        description: 'Codex global MCP config (~/.codex/config.toml)'
       })
     },
 
-    removeMcpConfig(_projectRoot: string, projectId: string): void {
+    removeMcpConfig(_projectRoot?: string, projectId?: string): void {
       const p = configPath()
       if (!existsSync(p)) return
       const toml = readFileSync(p, 'utf8')
-      const next = removeSection(
-        removeSection(toml, sectionNameFor(projectId)),
-        `mcp_servers.${LEGACY}`
-      )
+      let next = toml
+      if (projectId) {
+        // Only remove legacy per-project section; keep global section intact.
+        next = removeSection(next, `mcp_servers.${serverNameFor(projectId)}`)
+      } else {
+        next = removeSection(next, GLOBAL_SECTION)
+        for (const sec of listLegacySections(next)) {
+          next = removeSection(next, sec)
+        }
+      }
       if (next === toml) return
       applyWrite(
         planWrite({ path: p, content: next, description: 'remove cross-agent-sync section' })

@@ -1,14 +1,11 @@
 /**
- * ZCode adapter.
+ * ZCode adapter (Stage 1 Global MCP Hub).
  *
  * Verified facts (desktop 3.18.x, zcode-guide/diagnosing-mcp + real-machine
  * testing 2026-11-16):
- * - Workspace config (`<repo>/.zcode/config.json`) is NOT reliably loaded by
- *   the desktop app even when the session cwd is the project dir — so we
- *   write the USER-level config `~/.zcode/cli/config.json` instead, which
- *   is always read and auto-connects.
- * - Per-project server names (`cross-agent-sync-<pid8>`) keep multiple
- *   bound projects from shadowing each other.
+ * - Writes a SINGLE global `cross-agent-sync` entry into user-level
+ *   `~/.zcode/cli/config.json` (`mcp.servers`), auto-cleaning any legacy
+ *   per-project `cross-agent-sync-<pid8>` entries.
  * - Strict schema: unknown keys drop the whole server entry; stdio takes
  *   `command` (string) + `args[]` + `env`; no `${...}` expansion →
  *   absolute paths only.
@@ -19,9 +16,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   AGENTS_MD_MARKER,
+  GLOBAL_SERVER_NAME,
+  LEGACY_PROJECT_SERVER_RE,
   agentsMdContent,
   applyWrite,
-  LEGACY_SERVER_NAME,
   planWrite,
   serverNameFor,
   type AgentAdapter,
@@ -51,13 +49,12 @@ function userConfigPath(home: string): string {
   return join(home, 'cli', 'config.json')
 }
 
-function readServerEntry(configPath: string, name: string): unknown {
+function readServers(configPath: string): Record<string, unknown> | undefined {
   if (!existsSync(configPath)) return undefined
   const parsed = safeParseJson(readFileSync(configPath, 'utf8'))
-  const servers = (parsed?.mcp as Record<string, unknown> | undefined)?.servers as
+  return (parsed?.mcp as Record<string, unknown> | undefined)?.servers as
     | Record<string, unknown>
     | undefined
-  return servers?.[name]
 }
 
 export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
@@ -79,15 +76,22 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       }
     },
 
-    mcpConfigStatus(_projectRoot: string, projectId?: string): McpConfigStatus {
+    mcpConfigStatus(): McpConfigStatus {
       const p = userConfigPath(home)
-      const name = projectId ? serverNameFor(projectId) : LEGACY_SERVER_NAME
+      const servers = readServers(p)
+      const entry = servers?.[GLOBAL_SERVER_NAME] as Record<string, unknown> | undefined
+      const env = entry?.env as Record<string, unknown> | undefined
+      const isGlobal = Boolean(entry) && !env?.CAS_PROJECT_ID
+      const legacyKeys = Object.keys(servers ?? {}).filter((k) => LEGACY_PROJECT_SERVER_RE.test(k))
+      const detail =
+        legacyKeys.length > 0
+          ? `检测到 ${legacyKeys.length} 条旧版每项目配置，重新配置将自动合并清理`
+          : undefined
       return {
-        configured: readServerEntry(p, name) !== undefined,
+        configured: isGlobal,
         path: p,
         shadowed: false,
-        // a legacy fixed-name entry would collide with every project
-        shadowedBy: readServerEntry(p, LEGACY_SERVER_NAME) !== undefined ? p : undefined
+        detail
       }
     },
 
@@ -105,29 +109,32 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       const root = parsed ?? {}
       const mcp = (root.mcp as Record<string, unknown> | undefined) ?? {}
       const servers = { ...((mcp.servers as Record<string, unknown> | undefined) ?? {}) }
-      servers[serverNameFor(cfg.projectId)] = {
+      for (const k of Object.keys(servers)) {
+        if (LEGACY_PROJECT_SERVER_RE.test(k)) delete servers[k]
+      }
+      const env: Record<string, string> = {
+        ...(cfg.extraEnv ?? {}),
+        CAS_DB_PATH: cfg.dbPath,
+        CAS_AGENT_ID: cfg.agentId
+      }
+      if (cfg.projectId) env.CAS_PROJECT_ID = cfg.projectId
+
+      servers[GLOBAL_SERVER_NAME] = {
         type: 'stdio',
         command: cfg.nodePath ?? process.execPath,
         args: [cfg.serverEntry],
-        env: {
-          ...(cfg.extraEnv ?? {}),
-          CAS_DB_PATH: cfg.dbPath,
-          CAS_PROJECT_ID: cfg.projectId,
-          CAS_AGENT_ID: cfg.agentId
-        }
+        env
       }
-      // drop the pre-per-project-name entry if present (same managed namespace)
-      delete servers[LEGACY_SERVER_NAME]
 
       const next = { ...root, mcp: { ...mcp, servers } }
       return planWrite({
         path: abs,
         content: `${JSON.stringify(next, null, 2)}\n`,
-        description: 'ZCode user-level MCP config (~/.zcode/cli/config.json)'
+        description: 'ZCode global MCP config (~/.zcode/cli/config.json)'
       })
     },
 
-    removeMcpConfig(_projectRoot: string, projectId: string): void {
+    removeMcpConfig(_projectRoot?: string, projectId?: string): void {
       const abs = userConfigPath(home)
       if (!existsSync(abs)) return
       const parsed = safeParseJson(readFileSync(abs, 'utf8'))
@@ -135,13 +142,33 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       const mcp = parsed.mcp as Record<string, unknown> | undefined
       const servers = mcp?.servers as Record<string, unknown> | undefined
       if (!servers) return
-      const name = serverNameFor(projectId)
-      if (!(name in servers) && !(LEGACY_SERVER_NAME in servers)) return
-      delete servers[name]
-      delete servers[LEGACY_SERVER_NAME]
+
+      const nextServers = { ...servers }
+      let changed = false
+      if (projectId) {
+        // Only remove legacy per-project entry; keep the shared global server intact.
+        const legacyName = serverNameFor(projectId)
+        if (legacyName in nextServers) {
+          delete nextServers[legacyName]
+          changed = true
+        }
+      } else {
+        if (GLOBAL_SERVER_NAME in nextServers) {
+          delete nextServers[GLOBAL_SERVER_NAME]
+          changed = true
+        }
+        for (const k of Object.keys(nextServers)) {
+          if (LEGACY_PROJECT_SERVER_RE.test(k)) {
+            delete nextServers[k]
+            changed = true
+          }
+        }
+      }
+      if (!changed) return
+
       const plan = planWrite({
         path: abs,
-        content: `${JSON.stringify({ ...parsed, mcp: { ...mcp, servers } }, null, 2)}\n`,
+        content: `${JSON.stringify({ ...parsed, mcp: { ...mcp, servers: nextServers } }, null, 2)}\n`,
         description: 'remove cross-agent-sync entries'
       })
       applyWrite(plan)

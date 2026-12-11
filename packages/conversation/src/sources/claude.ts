@@ -86,6 +86,8 @@ export function loadClaudeSession(abs: string): NormalizedConversation {
   const text = readFileSync(abs, 'utf8')
   const messages: NormalizedMessage2[] = []
   let startedAt = 0
+  let updatedAt = 0
+  let cwd = ''
   let title = ''
 
   for (const line of text.split('\n')) {
@@ -100,12 +102,14 @@ export function loadClaudeSession(abs: string): NormalizedConversation {
       title = env.title
       continue
     }
+    if (!cwd && env.cwd) cwd = env.cwd
     if (env.type !== 'user' && env.type !== 'assistant') continue
     if (env.isSidechain) continue
     const msg = env.message
     if (!msg) continue
     const ts = env.timestamp ? Date.parse(env.timestamp) || 0 : 0
     if (!startedAt && ts) startedAt = ts
+    if (ts > updatedAt) updatedAt = ts
     const role = env.type === 'user' ? 'user' : 'assistant'
 
     if (typeof msg.content === 'string') {
@@ -141,13 +145,21 @@ export function loadClaudeSession(abs: string): NormalizedConversation {
     messages.push({ role, parts, timestamp: ts, sequence: messages.length })
   }
 
+  let mtime = 0
+  try {
+    mtime = statSync(abs).mtimeMs
+  } catch {
+    /* ignore */
+  }
   const fallback =
     messages.find((m) => m.role === 'user')?.parts?.find((p) => p.type === 'text')?.text ?? ''
   return {
     externalId: abs.split(/[\\/]/).pop()?.replace(/\.jsonl$/, '') ?? abs,
     title: title || makeTitle(fallback),
     sourcePath: abs,
+    cwd: cwd || undefined,
     startedAt,
+    updatedAt: updatedAt || mtime,
     messages
   }
 }

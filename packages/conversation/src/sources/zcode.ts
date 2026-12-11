@@ -46,7 +46,8 @@ export function loadZcodeSession(dbPath: string, sessionId: string): NormalizedC
   try {
     const session = sqlite
       .prepare(
-        "SELECT id, COALESCE(title, '') AS title, COALESCE(time_created, 0) AS started FROM session WHERE id = ?"
+        "SELECT id, COALESCE(title, '') AS title, COALESCE(path, COALESCE(directory, '')) AS cwd, " +
+          'COALESCE(time_created, 0) AS started, COALESCE(time_updated, time_created, 0) AS updated FROM session WHERE id = ?'
       )
       .get(sessionId) as Record<string, unknown> | undefined
     if (!session) throw new Error(`zcode session ${sessionId} not found`)
@@ -121,7 +122,9 @@ export function loadZcodeSession(dbPath: string, sessionId: string): NormalizedC
       externalId: sessionId,
       title: makeTitle(String(session.title ?? '') || firstUserText(out)),
       sourcePath: dbPath,
+      cwd: String(session.cwd ?? '') || undefined,
       startedAt: Number(session.started ?? 0),
+      updatedAt: Number(session.updated ?? 0) || undefined,
       messages: out
     }
   } finally {

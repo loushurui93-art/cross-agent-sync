@@ -51,12 +51,17 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
   const configureAgent = async (agentId: string): Promise<void> => {
     if (!projectId) return
     try {
-      // shared rules file once + this agent's MCP config
+      // shared rules file + agent-specific rules (CLAUDE.md for Claude Code) + global MCP
       const rules = await api.agents.planRules(projectId)
       await api.agents.applyRules(projectId, await sha(rules.next))
-      const plan = await api.agents.planMcp(projectId, agentId)
-      await api.agents.applyMcp(projectId, agentId, await sha(plan.next))
-      setResults((r) => [...r, `${agentId}：AGENTS.md + MCP 已写入`])
+      if (agentId === 'claude-code') {
+        const claudeRules = await api.agents.planRules(projectId, 'claude-code')
+        await api.agents.applyRules(projectId, await sha(claudeRules.next), 'claude-code')
+      }
+      const plan = await api.agents.planMcp(agentId, projectId)
+      await api.agents.applyMcp(agentId, await sha(plan.next), projectId)
+      const rulesDesc = agentId === 'claude-code' ? 'AGENTS.md + CLAUDE.md' : 'AGENTS.md'
+      setResults((r) => [...r, `${agentId}：${rulesDesc} + 全局 MCP 已写入`])
       setAgentStatus(await api.agents.status(projectId))
     } catch (e) {
       setResults((r) => [

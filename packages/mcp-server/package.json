@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@cross-agent-sync/conversation": "workspace:*",
     "@cross-agent-sync/core": "workspace:*",
     "@cross-agent-sync/database": "workspace:*",
     "@cross-agent-sync/shared": "workspace:*",

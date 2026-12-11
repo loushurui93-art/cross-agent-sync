@@ -141,6 +141,8 @@ export function loadCodexThread(
   const messages: NormalizedMessage[] = []
   let pendingToolOutputs = new Map<string, string>()
   let startedAt = 0
+  let updatedAt = 0
+  let cwd = ''
 
   const flushAssistant = (parts: NormalizedPart[], ts: number): void => {
     if (parts.length === 0) return
@@ -157,8 +159,10 @@ export function loadCodexThread(
       continue
     }
     const ts = env.timestamp ? Date.parse(env.timestamp) || 0 : 0
+    if (ts > updatedAt) updatedAt = ts
     if (env.type === 'session_meta') {
       startedAt = ts
+      if (env.payload?.cwd) cwd = String(env.payload.cwd)
       continue
     }
     if (env.type !== 'response_item') continue
@@ -225,7 +229,9 @@ export function loadCodexThread(
     externalId: id,
     title: pickTitle(registryTitle, codexTitleFrom(messages)),
     sourcePath: path,
+    cwd: cwd || undefined,
     startedAt,
+    updatedAt: updatedAt || statMtimeMs(path),
     messages
   }
 }
@@ -337,7 +343,7 @@ function walk(dir: string, fn: (abs: string) => void): void {
 function norm(p: string): string {
   return p
     .replace(/^\\\\\?\\/, '') // Windows extended-length prefix used by Codex
-    .replace(/^\\/g, '')
+    .replace(/\\/g, '/')
     .replace(/\/+$/, '')
     .toLowerCase()
 }

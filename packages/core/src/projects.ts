@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { SELECTS, type Db, type ProjectRow } from '@cross-agent-sync/database'
 import { appError, nowIso } from '@cross-agent-sync/shared'
 import { hashText } from './hash'
@@ -113,6 +113,64 @@ export function getProject(db: Db, id: string): ProjectRow {
   const row = db.get<ProjectRow>(`${SELECTS.project} WHERE id = ?`, [id])
   if (!row) throw appError('PROJECT_NOT_FOUND', `no project ${id}`)
   return row
+}
+
+/** Normalize a filesystem path for cross-platform prefix matching. */
+export function normalizePathForMatch(p: string): string {
+  return p
+    .replace(/^\\\\\?\\/i, '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+    .toLowerCase()
+}
+
+/**
+ * Resolve a working directory (or sub-directory) to a managed project.
+ * Prefers the longest matching project root; falls back to walking up
+ * looking for `.agent-sync/manifest.json`, and verifies that any manifest
+ * projectId actually exists in `projects` (never exposes unregistered dirs).
+ */
+export function resolveProjectByPath(db: Db, targetPath: string): ProjectRow | null {
+  const trimmed = targetPath.trim()
+  if (!trimmed) return null
+  const resolved = resolve(trimmed)
+  const normTarget = normalizePathForMatch(resolved)
+  if (!normTarget) return null
+
+  const all = listProjects(db)
+  let best: ProjectRow | null = null
+  let bestLen = -1
+  for (const p of all) {
+    const normRoot = normalizePathForMatch(p.rootPath)
+    if (normTarget === normRoot || normTarget.startsWith(`${normRoot}/`)) {
+      if (normRoot.length > bestLen) {
+        best = p
+        bestLen = normRoot.length
+      }
+    }
+  }
+  if (best) return best
+
+  let dir = resolved
+  for (let i = 0; i < 6; i++) {
+    const manifestPath = join(dir, APP_DIR_NAME, 'manifest.json')
+    if (existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { projectId?: unknown }
+        if (typeof parsed.projectId === 'string' && parsed.projectId) {
+          const row = db.get<ProjectRow>(`${SELECTS.project} WHERE id = ?`, [parsed.projectId])
+          if (row) return row
+        }
+      } catch {
+        /* ignore malformed manifest */
+      }
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+
+  return null
 }
 
 /** Read a project's root path without throwing when it is missing. */

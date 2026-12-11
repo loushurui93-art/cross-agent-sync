@@ -10,10 +10,9 @@ import { dirname, join } from 'node:path'
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'start.js')
 let code = readFileSync(dist, 'utf8')
-const fixed = code.replace(/from(["'])sqlite\1/g, 'from$1node:sqlite$1').replace(
-  /require\((["'])sqlite\1\)/g,
-  'require($1node:sqlite$1)'
-)
+const fixed = code
+  .replace(/from(\s*)(["'])sqlite\2/g, 'from$1$2node:sqlite$2')
+  .replace(/require\((["'])sqlite\1\)/g, 'require($1node:sqlite$1)')
 if (fixed !== code) {
   writeFileSync(dist, fixed, 'utf8')
   console.log('fix-node-prefix: restored node: prefix for sqlite')

@@ -30,7 +30,9 @@ export interface NormalizedConversation {
   externalId: string
   title?: string
   sourcePath: string
+  cwd?: string
   startedAt?: number
+  updatedAt?: number
   messages: NormalizedMessage[]
 }
 

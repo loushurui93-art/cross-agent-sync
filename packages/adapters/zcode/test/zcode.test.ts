@@ -15,13 +15,14 @@ beforeEach(() => {
 
 const CFG = {
   dbPath: 'C:/data/cas.db',
-  projectId: '2363e5c4-a254-4888-ba88-1e7abe25b3cb',
   agentId: 'zcode',
   serverEntry: 'C:/srv/dist/start.js'
 }
 
 const USER_CONFIG = (home: string): string => join(home, 'cli', 'config.json')
-const ENTRY_NAME = 'cross-agent-sync-2363e5c4'
+const GLOBAL_NAME = 'cross-agent-sync'
+const LEGACY_PID = '2363e5c4-a254-4888-ba88-1e7abe25b3cb'
+const LEGACY_ENTRY = 'cross-agent-sync-2363e5c4'
 
 describe('zcode adapter', () => {
   it('detects installation by the .zcode home', () => {
@@ -30,7 +31,7 @@ describe('zcode adapter', () => {
     expect(createZcodeAdapter({ home: join(zhome, 'missing') }).detectInstallation()).toBe(false)
   })
 
-  it('writes a per-project entry into the USER-level config, preserving existing keys', () => {
+  it('writes a single global entry into USER-level config, preserving existing keys', () => {
     mkdirSync(join(zhome, 'cli'), { recursive: true })
     writeFileSync(
       USER_CONFIG(zhome),
@@ -43,41 +44,41 @@ describe('zcode adapter', () => {
     const saved = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
     expect(saved.plugins.keep).toBe(true)
     expect(saved.mcp.servers.other).toEqual({ command: 'x' })
-    const entry = saved.mcp.servers[ENTRY_NAME]
+    const entry = saved.mcp.servers[GLOBAL_NAME]
     expect(entry.type).toBe('stdio')
     expect(entry.args[0]).toBe(CFG.serverEntry)
-    expect(entry.env.CAS_PROJECT_ID).toBe(CFG.projectId)
+    expect(entry.env.CAS_DB_PATH).toBe(CFG.dbPath)
+    expect(entry.env.CAS_PROJECT_ID).toBeUndefined()
     // strict schema: no unknown keys
     expect(Object.keys(entry).sort()).toEqual(['args', 'command', 'env', 'type'])
-    expect(a.mcpConfigStatus(root, CFG.projectId).configured).toBe(true)
+    expect(a.mcpConfigStatus(root).configured).toBe(true)
   })
 
-  it('two projects coexist without shadowing (per-project names)', () => {
-    const a = createZcodeAdapter({ home: zhome })
-    applyWrite(a.planMcpConfig(root, CFG))
-    applyWrite(
-      a.planMcpConfig(root, { ...CFG, projectId: '99aaaaaaaa-0000-0000-0000-000000000000' })
-    )
-    const saved = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
-    expect(Object.keys(saved.mcp.servers).sort()).toEqual([
-      'cross-agent-sync-2363e5c4',
-      'cross-agent-sync-99aaaaaa'
-    ])
-  })
-
-  it('drops the legacy fixed-name entry while writing', () => {
+  it('auto-cleans legacy per-project entries while upgrading to global entry', () => {
     mkdirSync(join(zhome, 'cli'), { recursive: true })
     writeFileSync(
       USER_CONFIG(zhome),
-      JSON.stringify({ mcp: { servers: { 'cross-agent-sync': { command: 'old' } } } }),
+      JSON.stringify({
+        mcp: {
+          servers: {
+            [LEGACY_ENTRY]: { command: 'old' },
+            'cross-agent-sync-99aaaaaa': { command: 'old2' },
+            keepOther: { command: 'z' }
+          }
+        }
+      }),
       'utf8'
     )
     const a = createZcodeAdapter({ home: zhome })
+    expect(a.mcpConfigStatus(root).detail).toContain('2 条旧版每项目配置')
+
     applyWrite(a.planMcpConfig(root, CFG))
     const saved = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
-    expect(saved.mcp.servers['cross-agent-sync']).toBeUndefined()
-    expect(saved.mcp.servers[ENTRY_NAME]).toBeTruthy()
-    expect(a.mcpConfigStatus(root, CFG.projectId).shadowed).toBe(false)
+    expect(saved.mcp.servers[LEGACY_ENTRY]).toBeUndefined()
+    expect(saved.mcp.servers['cross-agent-sync-99aaaaaa']).toBeUndefined()
+    expect(saved.mcp.servers.keepOther).toEqual({ command: 'z' })
+    expect(saved.mcp.servers[GLOBAL_NAME]).toBeTruthy()
+    expect(a.mcpConfigStatus(root).detail).toBeUndefined()
   })
 
   it('refuses to touch an invalid JSON config', () => {
@@ -87,13 +88,24 @@ describe('zcode adapter', () => {
     expect(() => a.planMcpConfig(root, CFG)).toThrow(/not valid JSON/)
   })
 
-  it('removeMcpConfig deletes this project entry (and legacy), with backup', () => {
+  it('removeMcpConfig with projectId removes only legacy entry and keeps global server intact', () => {
+    mkdirSync(join(zhome, 'cli'), { recursive: true })
     const a = createZcodeAdapter({ home: zhome })
     applyWrite(a.planMcpConfig(root, CFG))
+    const parsed = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
+    parsed.mcp.servers[LEGACY_ENTRY] = { command: 'legacy' }
+    writeFileSync(USER_CONFIG(zhome), JSON.stringify(parsed), 'utf8')
+
+    a.removeMcpConfig(root, LEGACY_PID)
+    const afterProj = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
+    expect(afterProj.mcp.servers[LEGACY_ENTRY]).toBeUndefined()
+    expect(afterProj.mcp.servers[GLOBAL_NAME]).toBeTruthy()
+
+    // Removing without projectId cleans the global entry too
+    a.removeMcpConfig()
+    const afterAll = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
+    expect(afterAll.mcp.servers[GLOBAL_NAME]).toBeUndefined()
     expect(existsSync(USER_CONFIG(zhome))).toBe(true)
-    a.removeMcpConfig(root, CFG.projectId)
-    const saved = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
-    expect(saved.mcp.servers[ENTRY_NAME]).toBeUndefined()
   })
 
   it('generates an AGENTS.md rules file', () => {
@@ -101,5 +113,6 @@ describe('zcode adapter', () => {
     const f = a.rulesFile(root)
     expect(f.path).toBe(join(root, 'AGENTS.md'))
     expect(f.content).toContain('cross-agent-sync')
+    expect(f.content).toContain('list_recent_conversations')
   })
 })
