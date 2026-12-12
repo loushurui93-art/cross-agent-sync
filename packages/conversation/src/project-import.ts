@@ -31,12 +31,25 @@ import {
   type ScanCache
 } from './sources/codex'
 import { listClaudeSessions, loadClaudeSession } from './sources/claude'
+import { listAntigravitySessions, loadAntigravitySession } from './sources/antigravity'
+import {
+  listDeepSeekHarnessSessions,
+  loadDeepSeekHarnessSession
+} from './sources/deepseek-harness'
 
 export interface DualImportSummary {
   zcode: ImportSummary
   codex: ImportSummary
   claudeCode: ImportSummary
-  found: { zcode: number; codex: number; claudeCode: number }
+  antigravity: ImportSummary
+  deepseekHarness: ImportSummary
+  found: {
+    zcode: number
+    codex: number
+    claudeCode: number
+    antigravity: number
+    deepseekHarness: number
+  }
 }
 
 export interface ImportOptions {
@@ -44,6 +57,8 @@ export interface ImportOptions {
   zcodeHome?: string
   codexHome?: string
   claudeHome?: string
+  antigravityHome?: string
+  deepseekHarnessHome?: string
   /** Parse every source again and replace conversations whose source grew. */
   force?: boolean
   /** Where to keep the codex scan cache (recommended: userData). */
@@ -110,6 +125,8 @@ export async function importProjectConversations(
   const zhome = opts.zcodeHome ?? join(homedir(), '.zcode')
   const chome = opts.codexHome ?? join(homedir(), '.codex')
   const claudeHome = opts.claudeHome ?? join(homedir(), '.claude')
+  const agyHome = opts.antigravityHome ?? join(homedir(), '.gemini', 'antigravity')
+  const dshHome = opts.deepseekHarnessHome ?? (process.env.DSH_HOME || join(homedir(), '.dsh'))
   const root = normalize(project.rootPath)
   // extra directories whose sessions also belong to this project
   const dirs = [root, ...(opts.matchDirs ?? []).map(normalize)]
@@ -138,9 +155,13 @@ export async function importProjectConversations(
   const cMatched = cAll.filter((t) => cwdMatches(t.cwd))
   const kAll = listClaudeSessions(claudeHome, undefined, cache)
   const kMatched = kAll.filter((t) => cwdMatches(t.cwd))
+  const aAll = listAntigravitySessions(agyHome, undefined, cache)
+  const aMatched = aAll.filter((t) => cwdMatches(t.cwd))
+  const dAll = listDeepSeekHarnessSessions(dshHome, undefined, cache)
+  const dMatched = dAll.filter((t) => cwdMatches(t.cwd))
   if (opts.scanCachePath && cache) {
     // prune entries for sources that no longer exist, then persist
-    const alive = new Set([...cAll, ...kAll].map((t) => t.sourcePath))
+    const alive = new Set([...cAll, ...kAll, ...aAll, ...dAll].map((t) => t.sourcePath))
     for (const p of Object.keys(cache)) {
       if (!alive.has(p)) delete cache[p]
     }
@@ -148,7 +169,8 @@ export async function importProjectConversations(
   }
 
   // ---- chunked load + import (yields between conversations) -------------
-  const totalAll = zAll.length + cMatched.length + kMatched.length
+  const totalAll =
+    zAll.length + cMatched.length + kMatched.length + aMatched.length + dMatched.length
   let doneAll = 0
   opts.onProgress?.({
     agent: 'all',
@@ -228,11 +250,44 @@ export async function importProjectConversations(
     kMatched.map((t) => ({ externalId: t.externalId, sourcePath: t.sourcePath, cwd: t.cwd })),
     (s) => loadClaudeSession(s.sourcePath)
   )
+  const aMeta = new Map(aMatched.map((t) => [t.externalId, t]))
+  const aSummary = await importChunked(
+    'antigravity',
+    aMatched.map((t) => ({ externalId: t.externalId, sourcePath: t.sourcePath, cwd: t.cwd })),
+    (s) => {
+      const m = aMeta.get(s.externalId)
+      return loadAntigravitySession(s.sourcePath, {
+        externalId: s.externalId,
+        title: m?.title || undefined,
+        cwd: m?.cwd || undefined
+      })
+    }
+  )
+  const dMeta = new Map(dMatched.map((t) => [t.externalId, t]))
+  const dSummary = await importChunked(
+    'deepseek-harness',
+    dMatched.map((t) => ({ externalId: t.externalId, sourcePath: t.sourcePath, cwd: t.cwd })),
+    (s) => {
+      const m = dMeta.get(s.externalId)
+      return loadDeepSeekHarnessSession(s.sourcePath, {
+        title: m?.title || undefined,
+        cwd: m?.cwd || undefined
+      })
+    }
+  )
 
   return {
     zcode: zSummary,
     codex: cSummary,
     claudeCode: kSummary,
-    found: { zcode: zAll.length, codex: cMatched.length, claudeCode: kMatched.length }
+    antigravity: aSummary,
+    deepseekHarness: dSummary,
+    found: {
+      zcode: zAll.length,
+      codex: cMatched.length,
+      claudeCode: kMatched.length,
+      antigravity: aMatched.length,
+      deepseekHarness: dMatched.length
+    }
   }
 }

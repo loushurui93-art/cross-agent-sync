@@ -20,6 +20,10 @@ function agentBadgeClass(agentId: string): string {
       return 'bg-sky-950/80 text-sky-300 border-sky-800/60'
     case 'claude-code':
       return 'bg-violet-950/80 text-violet-300 border-violet-800/60'
+    case 'antigravity':
+      return 'bg-amber-950/80 text-amber-300 border-amber-800/60'
+    case 'deepseek-harness':
+      return 'bg-cyan-950/80 text-cyan-300 border-cyan-800/60'
     default:
       return 'bg-neutral-800 text-neutral-300 border-neutral-700'
   }
@@ -166,7 +170,7 @@ export default function ConversationsPage({
       ): string =>
         `新导入 ${n.imported} · 更新 ${n.updated} / 共 ${found}（未变 ${n.alreadyImported}）`
       setSummary(
-        `ZCode：${fmt(s.zcode, s.found.zcode)} · Codex：${fmt(s.codex, s.found.codex)} · Claude Code：${fmt(s.claudeCode, s.found.claudeCode)}`
+        `ZCode：${fmt(s.zcode, s.found.zcode)} · Codex：${fmt(s.codex, s.found.codex)} · Claude Code：${fmt(s.claudeCode, s.found.claudeCode)} · Antigravity：${fmt(s.antigravity, s.found.antigravity)} · DeepSeek Harness：${fmt(s.deepseekHarness, s.found.deepseekHarness)}`
       )
       await refresh()
     } catch (e) {
@@ -353,15 +357,15 @@ export default function ConversationsPage({
             disabled={busy}
             className="rounded bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500 disabled:opacity-50"
           >
-            {busy ? '导入中…' : '导入本项目会话（ZCode / Codex / Claude Code）'}
+            {busy ? '导入中…' : '导入本项目会话（5 大 Agent）'}
           </button>
         )}
       </div>
 
       <p className="mb-3 text-xs text-neutral-500">
         {effectiveScope === 'global'
-          ? '免建项目即可浏览和搜索 ZCode、Codex、Claude Code 的全部本地会话，支持一键生成续聊包或归属到指定项目（只读源，绝不修改原数据）。'
-          : `只读扫描三家本地会话记录中属于「${active?.name}」目录的部分，导入统一索引供搜索（不修改任何源数据）。`}
+          ? '免建项目即可浏览和搜索 ZCode、Codex、Claude Code、Antigravity、DeepSeek Harness 的全部本地会话，支持一键生成续聊包或归属到指定项目（只读源，绝不修改原数据）。'
+          : `只读扫描各家本地会话记录中属于「${active?.name}」目录的部分，导入统一索引供搜索（不修改任何源数据）。`}
       </p>
 
       {effectiveScope === 'project' && active && (
@@ -382,7 +386,7 @@ export default function ConversationsPage({
                   onChange={(e) => setAllHistory(e.target.checked)}
                   className="accent-blue-500"
                 />
-                导入全部历史（不限目录）——把三家 Agent 的所有会话都收进这个项目的索引
+                导入全部历史（不限目录）——把所有已接入 Agent 的全部会话都收进这个项目的索引
               </label>
               {!allHistory && (
                 <div className="grid grid-cols-2 gap-2">
@@ -443,6 +447,8 @@ export default function ConversationsPage({
           <option value="zcode">ZCode</option>
           <option value="codex">Codex</option>
           <option value="claude-code">Claude Code</option>
+          <option value="antigravity">Antigravity</option>
+          <option value="deepseek-harness">DeepSeek Harness</option>
         </select>
         <select
           value={sinceDays ?? ''}

@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2026-12-13
+
+### Added
+- **Antigravity (`antigravity`) Support**:
+  - New `@cross-agent-sync/adapter-antigravity` package writing global MCP config to `~/.gemini/config/mcp_config.json` (safely handling 0-byte fresh installs) and sharing `AGENTS.md` project rules.
+  - New read-only conversation source reading `~/.gemini/antigravity/conversation_summaries.db` and `brain/<id>/.system_generated/logs/transcript_full.jsonl` / `transcript.jsonl`, automatically excluding subagent threads, extracting `<USER_REQUEST>` prompts, and collapsing tool calls/outputs.
+- **DeepSeek Harness (`deepseek-harness`) Support**:
+  - New `@cross-agent-sync/adapter-deepseek-harness` package updating `~/.dsh/cordis.patch.yml` via surgical comment-fenced YAML edits (preserving user `!!js` expressions and emitting `[]` when empty to satisfy Cordis boot validation) and sharing `AGENTS.md` project rules.
+  - New read-only conversation source with RFC 8878 multi-frame Zstandard decoding for `sessions/*/*/session(.vN)?.jsonl(.zstd)?` plus optional `storages/session_projcache.json`, excluding delegated subagent sessions and non-user system injections.
+- **Enhanced Resume Context Pack**: Automatically includes `会话 ID` (`conversation_id`) in the source header and appends a footer hint instructing the receiving agent to query earlier discussion details or tool outputs via `cross-agent-sync`'s `search_conversations` / `get_conversation` tools.
+- **Desktop UI & MCP Hub Integration**: Added Antigravity and DeepSeek Harness badges, filter options, 5-agent project import summaries, onboarding/doctor support, and `CAS_ANTIGRAVITY_HOME` / `CAS_DSH_HOME` environment overrides.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

@@ -3,6 +3,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
+import zlib from 'node:zlib'
 import { createDatabase, type Db } from '@cross-agent-sync/database'
 import { createProject, createTask, createHandoff, saveContext, getLatestHandoff } from '@cross-agent-sync/core'
 import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
@@ -13,12 +15,16 @@ import {
   getConversation,
   importConversation,
   importProjectConversations,
+  listAntigravitySessions,
   listConversations,
+  listDeepSeekHarnessSessions,
   listMessages,
   listMessagesSlice,
   listRecentConversations,
+  loadAntigravitySession,
   loadClaudeSession,
   loadCodexThread,
+  loadDeepSeekHarnessSession,
   loadZcodeSession,
   cleanCodexUserText,
   makeTitle,
@@ -301,7 +307,13 @@ describe('import + dedup + search', () => {
     const chome = mkdtempSync(join(tmpdir(), 'cas-lc-'))
     writeCodexRolloutIn(chome, projectDir)
 
-    const r1 = syncRecentFromSources(db, { zcodeHome: zhome, codexHome: chome, claudeHome: join(zhome, 'no-claude') })
+    const r1 = syncRecentFromSources(db, {
+      zcodeHome: zhome,
+      codexHome: chome,
+      claudeHome: join(zhome, 'no-claude'),
+      antigravityHome: join(zhome, 'no-agy'),
+      deepseekHarnessHome: join(zhome, 'no-dsh')
+    })
     expect(r1.throttled).toBe(false)
     expect(r1.imported).toBe(3)
 
@@ -310,7 +322,13 @@ describe('import + dedup + search', () => {
     expect(globalConvs[0].cwd).toBe('D:/elsewhere')
 
     // Throttled inside minIntervalMs
-    const r2 = syncRecentFromSources(db, { zcodeHome: zhome, codexHome: chome })
+    const r2 = syncRecentFromSources(db, {
+      zcodeHome: zhome,
+      codexHome: chome,
+      claudeHome: join(zhome, 'no-claude'),
+      antigravityHome: join(zhome, 'no-agy'),
+      deepseekHarnessHome: join(zhome, 'no-dsh')
+    })
     expect(r2.throttled).toBe(true)
 
     // Forced resync skips unchanged conversations
@@ -318,6 +336,8 @@ describe('import + dedup + search', () => {
       zcodeHome: zhome,
       codexHome: chome,
       claudeHome: join(zhome, 'no-claude'),
+      antigravityHome: join(zhome, 'no-agy'),
+      deepseekHarnessHome: join(zhome, 'no-dsh'),
       force: true
     })
     expect(r3.throttled).toBe(false)
@@ -336,6 +356,8 @@ describe('import + dedup + search', () => {
       zcodeHome: zhome,
       codexHome: join(zhome, 'no-codex'),
       claudeHome: join(zhome, 'no-claude'),
+      antigravityHome: join(zhome, 'no-agy'),
+      deepseekHarnessHome: join(zhome, 'no-dsh'),
       onProgress: (p) => events.push(p.done)
     })
     expect(r1.imported).toBe(2)
@@ -378,9 +400,13 @@ describe('import + dedup + search', () => {
     // Unattached conversation pack works without project context
     const globalPack = buildResumeContextPack(db, { conversationId: convId })
     expect(globalPack.projectName).toBeNull()
+    expect(globalPack.markdown).toContain(`会话 ID**：${convId}`)
     expect(globalPack.markdown).toContain('不可信历史参考数据')
     expect(globalPack.markdown).toContain('Found redirect URI mismatch.')
     expect(globalPack.markdown).not.toContain('[tool Bash]')
+    expect(globalPack.markdown).toContain(
+      '如果需要了解更早的讨论细节或工具执行输出，请用 cross-agent-sync 的 search_conversations / get_conversation 查询原会话的完整历史。'
+    )
 
     // Project-attached pack includes overview, tasks, latest handoff & git info
     const projPack = buildResumeContextPack(db, {
@@ -420,7 +446,13 @@ describe('project import orchestration', () => {
     const summary = await importProjectConversations(
       db,
       { id: projectId, rootPath: projectDir },
-      { zcodeHome: zhome, codexHome: chome }
+      {
+        zcodeHome: zhome,
+        codexHome: chome,
+        claudeHome: join(zhome, 'no-claude'),
+        antigravityHome: join(zhome, 'no-agy'),
+        deepseekHarnessHome: join(zhome, 'no-dsh')
+      }
     )
     expect(summary.found.zcode).toBe(1)
     expect(summary.found.codex).toBe(1)
@@ -430,6 +462,216 @@ describe('project import orchestration', () => {
     const all = listConversations(db, projectId)
     expect(all).toHaveLength(2)
     expect(new Set(all.map((c) => c.agentId))).toEqual(new Set(['zcode', 'codex']))
+  })
+})
+
+describe('antigravity & deepseek-harness sources', () => {
+  it('lists and loads Antigravity transcripts, excluding subagents and extracting <USER_REQUEST>', () => {
+    const agyHome = mkdtempSync(join(tmpdir(), 'cas-agysrc-'))
+    const dbPath = join(agyHome, 'conversation_summaries.db')
+    const sumDb = new DatabaseSync(dbPath)
+    sumDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT "",
+        workspace_uris TEXT NOT NULL,
+        last_modified_time TEXT NOT NULL,
+        parent_conversation_id TEXT NOT NULL DEFAULT "",
+        nesting_depth INTEGER NOT NULL DEFAULT 0
+      );
+    `)
+
+    const topId = '11111111-1111-1111-1111-111111111111'
+    const subId = '22222222-2222-2222-2222-222222222222'
+    const uri = pathToFileURL(projectDir).href
+    sumDb
+      .prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)')
+      .run(topId, 'Auth Refactor', JSON.stringify([uri]), '2026-12-10 08:00:31+00:00', '', 0)
+    sumDb
+      .prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)')
+      .run(subId, 'Subagent Task', JSON.stringify([uri]), '2026-12-10 08:05:00+00:00', topId, 1)
+    sumDb.close()
+
+    const writeLogs = (cid: string, lines: object[]): void => {
+      const logs = join(agyHome, 'brain', cid, '.system_generated', 'logs')
+      mkdirSync(logs, { recursive: true })
+      writeFileSync(
+        join(logs, 'transcript_full.jsonl'),
+        lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+        'utf8'
+      )
+    }
+
+    writeLogs(topId, [
+      {
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: '2026-12-10T08:00:00Z',
+        content:
+          '<USER_REQUEST>\nFix OAuth login callback\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nignore me\n</ADDITIONAL_METADATA>'
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-10T08:00:05Z',
+        thinking: 'internal reasoning must be omitted',
+        tool_calls: [{ name: 'read_file', args: { Path: 'src/auth.ts' } }]
+      },
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        created_at: '2026-12-10T08:00:06Z',
+        content: 'Created At: 2026-12-10T16:00:06+08:00\nCompleted At: 2026-12-10T16:00:07+08:00\nCallback port mismatch on line 42'
+      },
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-10T08:00:10Z',
+        content: 'Updated the OAuth callback port handling.'
+      }
+    ])
+    writeLogs(subId, [
+      { step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: 'subagent prompt' }
+    ])
+
+    const list = listAntigravitySessions(agyHome, projectDir)
+    expect(list).toHaveLength(1)
+    expect(list[0].externalId).toBe(topId)
+    expect(list[0].title).toBe('Auth Refactor')
+
+    const conv = loadAntigravitySession(list[0].sourcePath, list[0])
+    expect(conv.messages).toHaveLength(2)
+    expect(conv.messages[0].role).toBe('user')
+    expect(conv.messages[0].parts?.[0].text).toBe('Fix OAuth login callback')
+    const asstParts = conv.messages[1].parts ?? []
+    expect(asstParts.some((p) => p.type === 'tool-call' && p.text?.includes('[tool read_file]'))).toBe(true)
+    expect(asstParts.some((p) => p.type === 'tool-result' && p.text?.includes('→ Callback port mismatch'))).toBe(true)
+    expect(asstParts.some((p) => p.type === 'text' && p.text === 'Updated the OAuth callback port handling.')).toBe(true)
+  })
+
+  it('decodes multi-frame zstd DeepSeek Harness logs and syncs both new agents', () => {
+    const dshHome = mkdtempSync(join(tmpdir(), 'cas-dshsrc-'))
+    const mainDir = join(dshHome, 'sessions', 'proj', 'session-main-1')
+    const subDir = join(dshHome, 'sessions', 'proj', 'session-sub-1')
+    mkdirSync(mainDir, { recursive: true })
+    mkdirSync(subDir, { recursive: true })
+
+    const frame1 = Buffer.from(
+      JSON.stringify({
+        type: 'session',
+        version: 4,
+        id: 'session-main-1',
+        createdAt: 1760000000000,
+        cwd: projectDir,
+        delegationDepth: 0
+      }) + '\n',
+      'utf8'
+    )
+    const frame2 = Buffer.from(
+      [
+        JSON.stringify({
+          type: 'user/message',
+          time: 1760000001000,
+          data: {
+            source: { kind: 'runtime-context' },
+            content: [{ type: 'text', text: 'injected runtime context' }]
+          }
+        }),
+        JSON.stringify({
+          type: 'user/message',
+          time: 1760000002000,
+          data: {
+            source: { kind: 'user' },
+            content: [{ type: 'text', text: 'Build a healthcheck CLI' }]
+          }
+        }),
+        JSON.stringify({
+          type: 'session/title',
+          time: 1760000003000,
+          data: { title: 'Healthcheck CLI Setup' }
+        }),
+        JSON.stringify({
+          type: 'assistant/message',
+          time: 1760000004000,
+          data: {
+            message: {
+              role: 'assistant',
+              content: [
+                { type: 'reasoning', text: 'internal thoughts omitted' },
+                { type: 'text', text: 'Checking existing scripts:' }
+              ]
+            }
+          }
+        }),
+        JSON.stringify({
+          type: 'tool/call',
+          time: 1760000005000,
+          data: { name: 'bash', arguments: '{"cmd":"ls"}' }
+        }),
+        JSON.stringify({
+          type: 'tool/result',
+          time: 1760000006000,
+          data: { message: { content: [{ type: 'text', text: 'package.json\nsrc/' }] } }
+        }),
+        JSON.stringify({
+          type: 'assistant/message',
+          time: 1760000007000,
+          data: {
+            message: {
+              role: 'assistant',
+              content: [{ type: 'text', text: 'Healthcheck CLI is ready.' }]
+            }
+          }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+
+    const concat = Buffer.concat([zlib.zstdCompressSync(frame1), zlib.zstdCompressSync(frame2)])
+    writeFileSync(join(mainDir, 'session.v4.jsonl.zstd'), concat)
+
+    // Subagent session must be skipped
+    const subFrame = Buffer.from(
+      JSON.stringify({
+        type: 'session',
+        version: 4,
+        id: 'session-sub-1',
+        createdAt: 1760000000000,
+        cwd: projectDir,
+        delegationDepth: 1
+      }) + '\n',
+      'utf8'
+    )
+    writeFileSync(join(subDir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(subFrame))
+
+    const list = listDeepSeekHarnessSessions(dshHome, projectDir)
+    expect(list).toHaveLength(1)
+    expect(list[0].externalId).toBe('session-main-1')
+
+    const conv = loadDeepSeekHarnessSession(list[0].sourcePath, list[0])
+    expect(conv.title).toBe('Healthcheck CLI Setup')
+    expect(conv.messages).toHaveLength(3)
+    expect(conv.messages[0].parts?.[0].text).toBe('Build a healthcheck CLI')
+    expect(conv.messages[1].parts?.map((p) => p.text).join('\n')).not.toContain('internal thoughts')
+    expect(conv.messages[1].parts?.some((p) => p.text?.includes('[tool bash]'))).toBe(true)
+    expect(conv.messages[2].parts?.[0].text).toBe('Healthcheck CLI is ready.')
+
+    const synced = syncRecentFromSources(db, {
+      zcodeHome: join(dshHome, 'no-z'),
+      codexHome: join(dshHome, 'no-c'),
+      claudeHome: join(dshHome, 'no-cl'),
+      antigravityHome: join(dshHome, 'no-agy'),
+      deepseekHarnessHome: dshHome
+    })
+    expect(synced.imported).toBe(1)
+    const rows = listRecentConversations(db, { agentId: 'deepseek-harness' })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].title).toBe('Healthcheck CLI Setup')
+    expect(rows[0].projectId).toBe(projectId)
   })
 })
 

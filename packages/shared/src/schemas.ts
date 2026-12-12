@@ -10,8 +10,14 @@ import { z } from 'zod'
 // and a cycle here dead-zones these consts ("Cannot access before
 // initialization").
 
-/** Agents supported in V1: ZCode + Codex; claude-code since v0.2. */
-export const AGENT_KINDS = ['zcode', 'codex', 'claude-code'] as const
+/** Agents supported across adapters, MCP, and conversation sync. */
+export const AGENT_KINDS = [
+  'zcode',
+  'codex',
+  'claude-code',
+  'antigravity',
+  'deepseek-harness'
+] as const
 export type AgentKind = (typeof AGENT_KINDS)[number]
 
 /** Sentinel project_id for conversations not matched to any managed project. */

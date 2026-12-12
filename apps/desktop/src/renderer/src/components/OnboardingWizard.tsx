@@ -105,7 +105,7 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
         {step === 0 && (
           <div>
             <h1 className="mb-2 text-2xl font-bold">
-              让 ZCode、Codex 和 Claude Code 共享同一个项目记忆
+              让 ZCode、Codex、Claude Code、Antigravity 和 DeepSeek Harness 共享同一个项目记忆
             </h1>
             <p className="mb-6 text-sm leading-relaxed text-neutral-400">
               Cross-Agent Sync 在你的项目里维护一份所有 Agent 都能读写的共享上下文：
@@ -138,8 +138,8 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
           <div>
             <h2 className="mb-1 text-lg font-semibold">选择你的项目目录</h2>
             <p className="mb-5 text-xs text-neutral-500">
-              一个正在用（或打算用）ZCode / Codex / Claude Code 开发的本地目录。会在里面生成
-              .agent-sync/ 共享上下文。
+              一个正在用（或打算用）ZCode / Codex / Claude Code / Antigravity / DeepSeek Harness
+              开发的本地目录。会在里面生成 .agent-sync/ 共享上下文。
             </p>
             <div className="mb-3 flex gap-2">
               <input

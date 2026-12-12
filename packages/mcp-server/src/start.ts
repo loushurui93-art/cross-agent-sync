@@ -4,7 +4,7 @@
  *   command: node
  *   args: [<repo>/packages/mcp-server/dist/start.js]
  *   env:   CAS_DB_PATH=<userData>/cross-agent-sync.db
- *          CAS_AGENT_ID=zcode|codex|claude-code
+ *          CAS_AGENT_ID=zcode|codex|claude-code|antigravity|deepseek-harness
  *          CAS_PROJECT_ID=<optional legacy single-project binding>
  *
  * When CAS_PROJECT_ID is omitted, the server runs in global multi-project mode:
@@ -34,7 +34,9 @@ async function main(): Promise<void> {
       scanCachePath: join(dirname(dbPath), 'codex-scan-cache.json'),
       zcodeHome: process.env.CAS_ZCODE_HOME || undefined,
       codexHome: process.env.CAS_CODEX_HOME || undefined,
-      claudeHome: process.env.CAS_CLAUDE_HOME || undefined
+      claudeHome: process.env.CAS_CLAUDE_HOME || undefined,
+      antigravityHome: process.env.CAS_ANTIGRAVITY_HOME || undefined,
+      deepseekHarnessHome: process.env.CAS_DSH_HOME || undefined
     }
   })
   await server.connect(new StdioServerTransport())

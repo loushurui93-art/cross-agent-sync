@@ -91,7 +91,15 @@ export const api = {
             zcode: { imported: number; updated: number; alreadyImported: number }
             codex: { imported: number; updated: number; alreadyImported: number }
             claudeCode: { imported: number; updated: number; alreadyImported: number }
-            found: { zcode: number; codex: number; claudeCode: number }
+            antigravity: { imported: number; updated: number; alreadyImported: number }
+            deepseekHarness: { imported: number; updated: number; alreadyImported: number }
+            found: {
+              zcode: number
+              codex: number
+              claudeCode: number
+              antigravity: number
+              deepseekHarness: number
+            }
           }
         | { busy: true }
       >(A.conv.import(projectId, opts)),

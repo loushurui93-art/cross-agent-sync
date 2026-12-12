@@ -291,7 +291,9 @@ describe('mcp server', () => {
       liveSync: {
         codexHome: chome,
         zcodeHome: zhome,
-        claudeHome: join(zhome, 'missing-claude')
+        claudeHome: join(zhome, 'missing-claude'),
+        antigravityHome: join(zhome, 'missing-agy'),
+        deepseekHarnessHome: join(zhome, 'missing-dsh')
       }
     })
 

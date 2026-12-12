@@ -132,16 +132,16 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
         {active ? (
           <>
             <p className="mb-3 text-xs text-neutral-500">
-              为「{active.name}」（{active.rootPath}）生成共享工作规则：ZCode 与 Codex 读取{' '}
-              <code>AGENTS.md</code>，Claude Code 读取 <code>CLAUDE.md</code>（通过{' '}
-              <code>@AGENTS.md</code> 自动引用）。
+              为「{active.name}」（{active.rootPath}）生成共享工作规则：ZCode、Codex、Antigravity 与
+              DeepSeek Harness 读取 <code>AGENTS.md</code>，Claude Code 读取 <code>CLAUDE.md</code>
+              （通过 <code>@AGENTS.md</code> 自动引用）。
             </p>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={async () => {
                   try {
                     await preview(
-                      'AGENTS.md（ZCode / Codex 共享规则文件）',
+                      'AGENTS.md（共享规则文件）',
                       await api.agents.planRules(active.id),
                       'rules'
                     )

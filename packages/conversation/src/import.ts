@@ -6,11 +6,11 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import type { Db } from '@cross-agent-sync/database'
-import { GLOBAL_PROJECT_ID, nowIso } from '@cross-agent-sync/shared'
+import { AGENT_KINDS, GLOBAL_PROJECT_ID, nowIso, type AgentKind } from '@cross-agent-sync/shared'
 import { messagePlainText, PARSER_VERSION, type NormalizedConversation } from './model'
 
-export const AGENT_IDS = ['zcode', 'codex', 'claude-code'] as const
-export type AgentId = (typeof AGENT_IDS)[number]
+export const AGENT_IDS = AGENT_KINDS
+export type AgentId = AgentKind
 
 /** Seed the known agents (id = kind). */
 export function ensureAgents(db: Db): void {
@@ -18,7 +18,9 @@ export function ensureAgents(db: Db): void {
   const names: Record<AgentId, string> = {
     zcode: 'ZCode',
     codex: 'Codex',
-    'claude-code': 'Claude Code'
+    'claude-code': 'Claude Code',
+    antigravity: 'Antigravity',
+    'deepseek-harness': 'DeepSeek Harness'
   }
   for (const id of AGENT_IDS) {
     db.run(

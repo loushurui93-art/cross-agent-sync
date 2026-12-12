@@ -1,7 +1,7 @@
 /**
- * Agent onboarding IPC: adapters for ZCode, Codex & Claude Code, preview/apply
- * with content-hash confirmation (the UI previews a plan; apply re-plans and
- * refuses when the file changed in between).
+ * Agent onboarding IPC: adapters for ZCode, Codex, Claude Code, Antigravity &
+ * DeepSeek Harness, preview/apply with content-hash confirmation (the UI
+ * previews a plan; apply re-plans and refuses when the file changed in between).
  *
  * Stage 1: MCP runs as a single global `cross-agent-sync` server per agent
  * (no `projectId` required); rules files (`AGENTS.md` / `CLAUDE.md`) stay
@@ -21,6 +21,8 @@ import {
 import { createZcodeAdapter } from '@cross-agent-sync/adapter-zcode'
 import { createCodexAdapter } from '@cross-agent-sync/adapter-codex'
 import { createClaudeCodeAdapter } from '@cross-agent-sync/adapter-claude-code'
+import { createAntigravityAdapter } from '@cross-agent-sync/adapter-antigravity'
+import { createDeepSeekHarnessAdapter } from '@cross-agent-sync/adapter-deepseek-harness'
 import * as core from '@cross-agent-sync/core'
 import { appError, type AgentKind } from '@cross-agent-sync/shared'
 import { db } from './services'
@@ -28,7 +30,9 @@ import { db } from './services'
 export const adapters: Record<AgentKind, AgentAdapter> = {
   zcode: createZcodeAdapter(),
   codex: createCodexAdapter(),
-  'claude-code': createClaudeCodeAdapter()
+  'claude-code': createClaudeCodeAdapter(),
+  antigravity: createAntigravityAdapter(),
+  'deepseek-harness': createDeepSeekHarnessAdapter()
 }
 
 /** Absolute entry of the bundled MCP server. */
@@ -90,7 +94,7 @@ export function cleanupMcpConfigs(projectId: string, rootPath = ''): void {
   }
 }
 
-/** ZCode and Codex read root `AGENTS.md`; Claude Code reads `CLAUDE.md` (`@AGENTS.md`). */
+/** ZCode, Codex, Antigravity and DeepSeek Harness read root `AGENTS.md`; Claude Code reads `CLAUDE.md` (`@AGENTS.md`). */
 export function planRules(projectId: string, agentId?: AgentKind): WritePlan {
   const p = core.getProject(db(), projectId)
   const file =

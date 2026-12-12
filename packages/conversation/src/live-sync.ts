@@ -1,7 +1,8 @@
 /**
  * Fast on-demand incremental sync from all local agent stores (ZCode, Codex,
- * Claude Code) for MCP tool calls. Only parses sessions that are missing from
- * the database or whose source timestamp is newer than the indexed `updated_at`.
+ * Claude Code, Antigravity, DeepSeek Harness) for MCP tool calls. Only parses
+ * sessions that are missing from the database or whose source timestamp is
+ * newer than the indexed `updated_at`.
  *
  * IMPORTANT: Never write to stdout (`console.log`) here — STDIO MCP transport
  * owns stdout for JSON-RPC framing. Log warnings via `console.error` only.
@@ -25,11 +26,18 @@ import {
   type ScanCache
 } from './sources/codex'
 import { listClaudeSessions, loadClaudeSession } from './sources/claude'
+import { listAntigravitySessions, loadAntigravitySession } from './sources/antigravity'
+import {
+  listDeepSeekHarnessSessions,
+  loadDeepSeekHarnessSession
+} from './sources/deepseek-harness'
 
 export interface LiveSyncOptions {
   zcodeHome?: string
   codexHome?: string
   claudeHome?: string
+  antigravityHome?: string
+  deepseekHarnessHome?: string
   scanCachePath?: string
   maxParsePerSync?: number
   minIntervalMs?: number
@@ -50,8 +58,95 @@ export interface AsyncGlobalSyncOptions extends LiveSyncOptions {
 
 const yieldToEventLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
 
+interface EnumeratedSources {
+  zDbPath: string
+  chome: string
+  byAgent: Record<AgentId, SourceSummary[]>
+  errors: number
+}
+
+function enumerateAllSources(
+  opts: LiveSyncOptions,
+  cache: ScanCache | undefined,
+  logTag: string
+): EnumeratedSources {
+  const zhome = opts.zcodeHome ?? join(homedir(), '.zcode')
+  const chome = opts.codexHome ?? join(homedir(), '.codex')
+  const claudeHome = opts.claudeHome ?? join(homedir(), '.claude')
+  const agyHome = opts.antigravityHome ?? join(homedir(), '.gemini', 'antigravity')
+  const dshHome = opts.deepseekHarnessHome ?? (process.env.DSH_HOME || join(homedir(), '.dsh'))
+  const zDbPath = join(zhome, 'cli', 'db', 'db.sqlite')
+
+  let errors = 0
+  const safeList = (agent: AgentId, fn: () => SourceSummary[]): SourceSummary[] => {
+    try {
+      return fn()
+    } catch (e) {
+      errors++
+      console.error(`${logTag} ${agent} list failed:`, e)
+      return []
+    }
+  }
+
+  const byAgent: Record<AgentId, SourceSummary[]> = {
+    zcode: safeList('zcode', () => listZcodeSessions(zDbPath)),
+    codex: safeList('codex', () => listCodexThreads(join(chome, 'sessions'), undefined, cache)),
+    'claude-code': safeList('claude-code', () => listClaudeSessions(claudeHome, undefined, cache)),
+    antigravity: safeList('antigravity', () =>
+      listAntigravitySessions(agyHome, undefined, cache)
+    ),
+    'deepseek-harness': safeList('deepseek-harness', () =>
+      listDeepSeekHarnessSessions(dshHome, undefined, cache)
+    )
+  }
+
+  if (opts.scanCachePath && cache) {
+    const alive = new Set(
+      [
+        ...byAgent.codex,
+        ...byAgent['claude-code'],
+        ...byAgent.antigravity,
+        ...byAgent['deepseek-harness']
+      ].map((t) => t.sourcePath)
+    )
+    for (const p of Object.keys(cache)) {
+      if (!alive.has(p)) delete cache[p]
+    }
+    saveScanCacheFile(opts.scanCachePath, cache)
+  }
+
+  return { zDbPath, chome, byAgent, errors }
+}
+
+function loadSourceItem(
+  agentId: AgentId,
+  summary: SourceSummary,
+  zDbPath: string,
+  cTitles: Map<string, string> | null
+): NormalizedConversation {
+  switch (agentId) {
+    case 'zcode':
+      return loadZcodeSession(zDbPath, summary.externalId)
+    case 'codex':
+      return loadCodexThread(summary.sourcePath, cTitles?.get(summary.externalId))
+    case 'claude-code':
+      return loadClaudeSession(summary.sourcePath)
+    case 'antigravity':
+      return loadAntigravitySession(summary.sourcePath, {
+        externalId: summary.externalId,
+        title: summary.title || undefined,
+        cwd: summary.cwd || undefined
+      })
+    case 'deepseek-harness':
+      return loadDeepSeekHarnessSession(summary.sourcePath, {
+        title: summary.title || undefined,
+        cwd: summary.cwd || undefined
+      })
+  }
+}
+
 /**
- * Chunked async global sync for the desktop UI: scans all three agents
+ * Chunked async global sync for the desktop UI: scans all supported agents
  * without requiring a project directory, yielding between parses so the
  * Electron main thread and renderer stay responsive.
  */
@@ -60,47 +155,13 @@ export async function syncAllConversationsAsync(
   opts: AsyncGlobalSyncOptions = {}
 ): Promise<LiveSyncResult> {
   const maxParse = opts.maxParsePerSync ?? 200
-  const zhome = opts.zcodeHome ?? join(homedir(), '.zcode')
-  const chome = opts.codexHome ?? join(homedir(), '.codex')
-  const claudeHome = opts.claudeHome ?? join(homedir(), '.claude')
-  const zDbPath = join(zhome, 'cli', 'db', 'db.sqlite')
-
   let cache: ScanCache | undefined
   if (opts.scanCachePath) {
     cache = loadScanCacheFile(opts.scanCachePath)
   }
 
-  let zAll: SourceSummary[] = []
-  let cAll: SourceSummary[] = []
-  let kAll: SourceSummary[] = []
-  let errors = 0
-
-  try {
-    zAll = listZcodeSessions(zDbPath)
-  } catch (e) {
-    errors++
-    console.error('[conv] global-sync zcode list failed:', e)
-  }
-  try {
-    cAll = listCodexThreads(join(chome, 'sessions'), undefined, cache)
-  } catch (e) {
-    errors++
-    console.error('[conv] global-sync codex list failed:', e)
-  }
-  try {
-    kAll = listClaudeSessions(claudeHome, undefined, cache)
-  } catch (e) {
-    errors++
-    console.error('[conv] global-sync claude list failed:', e)
-  }
-
-  if (opts.scanCachePath && cache) {
-    const alive = new Set([...cAll, ...kAll].map((t) => t.sourcePath))
-    for (const p of Object.keys(cache)) {
-      if (!alive.has(p)) delete cache[p]
-    }
-    saveScanCacheFile(opts.scanCachePath, cache)
-  }
+  const enumerated = enumerateAllSources(opts, cache, '[conv] global-sync')
+  let errors = enumerated.errors
 
   const existingRows = db.all<{
     agentId: string
@@ -119,8 +180,8 @@ export async function syncAllConversationsAsync(
 
   const candidates: Array<{ agentId: AgentId; summary: SourceSummary }> = []
   let skipped = 0
-  const collect = (agentId: AgentId, list: SourceSummary[]): void => {
-    for (const s of list) {
+  for (const agentId of Object.keys(enumerated.byAgent) as AgentId[]) {
+    for (const s of enumerated.byAgent[agentId]) {
       const existingMs = existingMap.get(`${agentId}:${s.externalId}`)
       if (existingMs !== undefined && !opts.force && s.updatedAt <= existingMs + 1000) {
         skipped++
@@ -129,9 +190,6 @@ export async function syncAllConversationsAsync(
       candidates.push({ agentId, summary: s })
     }
   }
-  collect('zcode', zAll)
-  collect('codex', cAll)
-  collect('claude-code', kAll)
 
   candidates.sort((a, b) => b.summary.updatedAt - a.summary.updatedAt)
   const todo = candidates.slice(0, maxParse)
@@ -148,7 +206,7 @@ export async function syncAllConversationsAsync(
   let cTitles: Map<string, string> | null = null
   if (needsCodexTitles) {
     try {
-      cTitles = codexRegistryTitles(join(chome, 'state_5.sqlite'))
+      cTitles = codexRegistryTitles(join(enumerated.chome, 'state_5.sqlite'))
     } catch (e) {
       console.error('[conv] global-sync codex titles failed:', e)
       cTitles = new Map()
@@ -162,15 +220,7 @@ export async function syncAllConversationsAsync(
   for (const item of todo) {
     await yieldToEventLoop()
     try {
-      let conv: NormalizedConversation
-      if (item.agentId === 'zcode') {
-        conv = loadZcodeSession(zDbPath, item.summary.externalId)
-      } else if (item.agentId === 'codex') {
-        conv = loadCodexThread(item.summary.sourcePath, cTitles?.get(item.summary.externalId))
-      } else {
-        conv = loadClaudeSession(item.summary.sourcePath)
-      }
-
+      const conv = loadSourceItem(item.agentId, item.summary, enumerated.zDbPath, cTitles)
       const cwd = conv.cwd || item.summary.cwd
       const matched = cwd ? resolveProjectByPath(db, cwd) : null
       const targetProjectId = matched?.id ?? GLOBAL_PROJECT_ID
@@ -207,47 +257,13 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
     return { imported: 0, updated: 0, skipped: 0, throttled: true, errors: 0 }
   }
 
-  const zhome = opts.zcodeHome ?? join(homedir(), '.zcode')
-  const chome = opts.codexHome ?? join(homedir(), '.codex')
-  const claudeHome = opts.claudeHome ?? join(homedir(), '.claude')
-  const zDbPath = join(zhome, 'cli', 'db', 'db.sqlite')
-
   let cache: ScanCache | undefined
   if (opts.scanCachePath) {
     cache = loadScanCacheFile(opts.scanCachePath)
   }
 
-  let zAll: SourceSummary[] = []
-  let cAll: SourceSummary[] = []
-  let kAll: SourceSummary[] = []
-  let errors = 0
-
-  try {
-    zAll = listZcodeSessions(zDbPath)
-  } catch (e) {
-    errors++
-    console.error('[cas-mcp] live-sync zcode list failed:', e)
-  }
-  try {
-    cAll = listCodexThreads(join(chome, 'sessions'), undefined, cache)
-  } catch (e) {
-    errors++
-    console.error('[cas-mcp] live-sync codex list failed:', e)
-  }
-  try {
-    kAll = listClaudeSessions(claudeHome, undefined, cache)
-  } catch (e) {
-    errors++
-    console.error('[cas-mcp] live-sync claude list failed:', e)
-  }
-
-  if (opts.scanCachePath && cache) {
-    const alive = new Set([...cAll, ...kAll].map((t) => t.sourcePath))
-    for (const p of Object.keys(cache)) {
-      if (!alive.has(p)) delete cache[p]
-    }
-    saveScanCacheFile(opts.scanCachePath, cache)
-  }
+  const enumerated = enumerateAllSources(opts, cache, '[cas-mcp] live-sync')
+  let errors = enumerated.errors
 
   const existingRows = db.all<{
     agentId: string
@@ -264,30 +280,18 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
     existingMap.set(`${r.agentId}:${r.externalId}`, ts)
   }
 
-  interface Candidate {
-    agentId: AgentId
-    summary: SourceSummary
-  }
-
-  const candidates: Candidate[] = []
+  const candidates: Array<{ agentId: AgentId; summary: SourceSummary }> = []
   let skipped = 0
-
-  const collect = (agentId: AgentId, list: SourceSummary[]): void => {
-    for (const s of list) {
+  for (const agentId of Object.keys(enumerated.byAgent) as AgentId[]) {
+    for (const s of enumerated.byAgent[agentId]) {
       const existingMs = existingMap.get(`${agentId}:${s.externalId}`)
-      if (existingMs !== undefined && !opts.force) {
-        if (s.updatedAt <= existingMs + 1000) {
-          skipped++
-          continue
-        }
+      if (existingMs !== undefined && !opts.force && s.updatedAt <= existingMs + 1000) {
+        skipped++
+        continue
       }
       candidates.push({ agentId, summary: s })
     }
   }
-
-  collect('zcode', zAll)
-  collect('codex', cAll)
-  collect('claude-code', kAll)
 
   candidates.sort((a, b) => b.summary.updatedAt - a.summary.updatedAt)
   const todo = candidates.slice(0, maxParse)
@@ -297,7 +301,7 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
   let cTitles: Map<string, string> | null = null
   if (needsCodexTitles) {
     try {
-      cTitles = codexRegistryTitles(join(chome, 'state_5.sqlite'))
+      cTitles = codexRegistryTitles(join(enumerated.chome, 'state_5.sqlite'))
     } catch (e) {
       console.error('[cas-mcp] live-sync codex titles failed:', e)
       cTitles = new Map()
@@ -309,18 +313,7 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
 
   for (const item of todo) {
     try {
-      let conv: NormalizedConversation
-      if (item.agentId === 'zcode') {
-        conv = loadZcodeSession(zDbPath, item.summary.externalId)
-      } else if (item.agentId === 'codex') {
-        conv = loadCodexThread(
-          item.summary.sourcePath,
-          cTitles?.get(item.summary.externalId)
-        )
-      } else {
-        conv = loadClaudeSession(item.summary.sourcePath)
-      }
-
+      const conv = loadSourceItem(item.agentId, item.summary, enumerated.zDbPath, cTitles)
       const cwd = conv.cwd || item.summary.cwd
       const matched = cwd ? resolveProjectByPath(db, cwd) : null
       const targetProjectId = matched?.id ?? GLOBAL_PROJECT_ID

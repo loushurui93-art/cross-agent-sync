@@ -66,8 +66,8 @@ export function applyWrite(plan: WritePlan): ApplyResult {
 }
 
 // ---------------------------------------------------------------------------
-// AGENTS.md — one shared rules file at the project root; ZCode, Codex and
-// Claude Code (via CLAUDE.md `@AGENTS.md`) share it.
+// AGENTS.md — one shared rules file at the project root; ZCode, Codex,
+// Antigravity, DeepSeek Harness, and Claude Code (via CLAUDE.md `@AGENTS.md`) share it.
 
 export const AGENTS_MD_MARKER = 'cross-agent-sync'
 

@@ -424,7 +424,7 @@ export function buildServer(opts: ServerOptions): McpServer {
 
   server.tool(
     'list_recent_conversations',
-    'List recent conversations across ZCode, Codex, and Claude Code (syncs latest local logs on demand)',
+    'List recent conversations across ZCode, Codex, Claude Code, Antigravity, and DeepSeek Harness (syncs latest local logs on demand)',
     {
       ...projectSelectorShape,
       agent_id: z.enum(AGENT_KINDS).optional(),
@@ -466,7 +466,7 @@ export function buildServer(opts: ServerOptions): McpServer {
 
   server.tool(
     'search_conversations',
-    'Full-text search across imported and live-synced conversations from ZCode, Codex, and Claude Code',
+    'Full-text search across imported and live-synced conversations from ZCode, Codex, Claude Code, Antigravity, and DeepSeek Harness',
     {
       query: z.string().min(1).max(200),
       ...projectSelectorShape,
