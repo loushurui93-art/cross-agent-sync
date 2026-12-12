@@ -11,7 +11,13 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   cancelled: '已取消'
 }
 
-export default function TasksPage({ active }: { active: ProjectRow | null }): React.ReactElement {
+export default function TasksPage({
+  active,
+  embedded = false
+}: {
+  active: ProjectRow | null
+  embedded?: boolean
+}): React.ReactElement {
   const [tasks, setTasks] = useState<TaskRow[]>([])
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -86,8 +92,8 @@ export default function TasksPage({ active }: { active: ProjectRow | null }): Re
   const closed = tasks.filter((t) => t.status === 'done' || t.status === 'cancelled')
 
   return (
-    <div className="p-6">
-      <h1 className="mb-4 text-xl font-semibold">任务</h1>
+    <div className={embedded ? '' : 'p-6'}>
+      {!embedded && <h1 className="mb-4 text-xl font-semibold">任务</h1>}
 
       <form onSubmit={add} className="mb-5 flex gap-2">
         <input

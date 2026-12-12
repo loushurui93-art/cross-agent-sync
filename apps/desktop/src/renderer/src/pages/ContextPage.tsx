@@ -15,7 +15,13 @@ const EDITABLE: ContextType[] = ['overview', 'architecture', 'development-state'
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'conflict'
 
-export default function ContextPage({ active }: { active: ProjectRow | null }): React.ReactElement {
+export default function ContextPage({
+  active,
+  embedded = false
+}: {
+  active: ProjectRow | null
+  embedded?: boolean
+}): React.ReactElement {
   const [type, setType] = useState<ContextType>('overview')
   const [doc, setDoc] = useState<ContextDoc | null>(null)
   const [content, setContent] = useState('')
@@ -106,26 +112,35 @@ export default function ContextPage({ active }: { active: ProjectRow | null }): 
   }
 
   return (
-    <div className="flex h-full flex-col p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h1 className="text-xl font-semibold">上下文</h1>
-        <div className="text-xs text-neutral-500">
-          {doc ? `v${doc.version} · ${doc.relativePath}` : ''}
+    <div className={embedded ? 'flex min-h-0 flex-1 flex-col' : 'flex h-full flex-col p-6'}>
+      {!embedded && (
+        <div className="mb-4 flex items-center justify-between">
+          <h1 className="text-xl font-semibold">上下文</h1>
+          <div className="text-xs text-neutral-500">
+            {doc ? `v${doc.version} · ${doc.relativePath}` : ''}
+          </div>
         </div>
-      </div>
+      )}
 
-      <div className="mb-3 flex gap-1">
-        {EDITABLE.map((t) => (
-          <button
-            key={t}
-            onClick={() => setType(t)}
-            className={`rounded-t px-3 py-1.5 text-sm ${
-              type === t ? 'bg-neutral-800 text-white' : 'text-neutral-400 hover:text-neutral-200'
-            }`}
-          >
-            {LABELS[t]}
-          </button>
-        ))}
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex gap-1">
+          {EDITABLE.map((t) => (
+            <button
+              key={t}
+              onClick={() => setType(t)}
+              className={`rounded-t px-3 py-1.5 text-sm ${
+                type === t ? 'bg-neutral-800 text-white' : 'text-neutral-400 hover:text-neutral-200'
+              }`}
+            >
+              {LABELS[t]}
+            </button>
+          ))}
+        </div>
+        {embedded && doc && (
+          <div className="text-xs text-neutral-500">
+            v{doc.version} · {doc.relativePath}
+          </div>
+        )}
       </div>
 
       <textarea

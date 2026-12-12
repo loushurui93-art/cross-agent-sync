@@ -6,12 +6,14 @@ export default function ProjectsPage({
   projects,
   activeId,
   onChanged,
-  onSelect
+  onSelect,
+  embedded = false
 }: {
   projects: ProjectRow[]
   activeId: string | null
   onChanged: () => void
   onSelect: (id: string) => void
+  embedded?: boolean
 }): React.ReactElement {
   const [name, setName] = useState('')
   const [rootPath, setRootPath] = useState('')
@@ -65,8 +67,8 @@ export default function ProjectsPage({
   }
 
   return (
-    <div className="p-6">
-      <h1 className="mb-4 text-xl font-semibold">项目</h1>
+    <div className={embedded ? '' : 'p-6'}>
+      {!embedded && <h1 className="mb-4 text-xl font-semibold">项目</h1>}
 
       <form
         onSubmit={submit}

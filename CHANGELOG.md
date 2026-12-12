@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.1] - 2026-12-13
+
+### Changed
+- **Streamlined 4-View Navigation**: Consolidated the 8-item sidebar into 4 primary views (`会话`, `项目记忆`, `Agent 接入`, `设置`) with a persistent sidebar project switcher (`＋` button and project dropdown).
+- **Default Global Conversations Landing**: App launch and the `会话` view now always open on **全部历史流** by default instead of hiding unlinked Antigravity / DeepSeek Harness sessions behind the active project's directory filter. Unified the header action to **同步全部会话** with optional scoped directory/keyword import collapsed under project scope.
+- **Unified `项目记忆` Workspace**: Merged Dashboard, Projects, Context docs, Tasks, and Files into tabbed sub-views (`概览与交接`, `共享文档`, `任务清单`, `项目管理`) with collapsible recent file change events.
+
+### Added
+- **Inline MCP Connectivity Check**: Added a **测试 MCP 连通** button directly on the `Agent 接入` page so users can verify real STDIO MCP handshakes per agent right after configuring.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ProjectRow } from '@cross-agent-sync/core'
-import { api, ApiError, type AgentsStatus, type WritePlan } from '../lib/api'
+import { api, ApiError, type AgentsStatus, type DoctorFinding, type WritePlan } from '../lib/api'
 
 interface PendingPlan {
   title: string
@@ -22,6 +22,8 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
   const [status, setStatus] = useState<AgentsStatus | null>(null)
   const [pending, setPending] = useState<PendingPlan | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [testingMcp, setTestingMcp] = useState(false)
+  const [mcpResults, setMcpResults] = useState<Record<string, DoctorFinding>>({})
 
   useEffect(() => {
     let cancelled = false
@@ -63,6 +65,30 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
     }
   }
 
+  const runMcpConnectivityTest = async (): Promise<void> => {
+    setTestingMcp(true)
+    setMessage(null)
+    try {
+      const findings = await api.doctor.run()
+      const next: Record<string, DoctorFinding> = {}
+      const conn = findings.filter((f) => f.group === 'MCP 连通')
+      if (status) {
+        for (const a of status.agents) {
+          const hit = conn.find((f) => f.name.startsWith(`${a.displayName} `))
+          if (hit) next[a.displayName] = hit
+        }
+      }
+      setMcpResults(next)
+      if (conn.length === 0) {
+        setMessage('尚未检测到已配置全局 MCP 的 Agent，请先点击下方按钮完成配置后再测试连通。')
+      }
+    } catch (e) {
+      setMessage(String(e))
+    } finally {
+      setTestingMcp(false)
+    }
+  }
+
   return (
     <div className="p-6">
       <h1 className="mb-1 text-xl font-semibold">Agent 接入</h1>
@@ -78,52 +104,77 @@ export default function AgentsPage({ active }: { active: ProjectRow | null }): R
       )}
 
       <div className="mb-6">
-        <div className="mb-2 text-sm font-medium text-neutral-200">
-          全局 MCP 接入（一次性配置，所有项目通用）
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="text-sm font-medium text-neutral-200">
+            全局 MCP 接入（一次性配置，所有项目通用）
+          </div>
+          <button
+            onClick={runMcpConnectivityTest}
+            disabled={testingMcp}
+            className="rounded bg-neutral-800 px-3 py-1 text-xs text-neutral-200 hover:bg-neutral-700 disabled:opacity-50"
+          >
+            {testingMcp ? '测试中…' : '测试 MCP 连通'}
+          </button>
         </div>
         <div className="space-y-3">
-          {status?.agents.map((a) => (
-            <div key={a.id} className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-              <div className="flex items-center justify-between">
-                <div className="text-sm font-medium">{a.displayName}</div>
-                <div className="flex gap-2 text-xs">
-                  <Badge ok={a.installed} label={a.installed ? '已安装' : '未检测到'} />
-                  <Badge
-                    ok={a.mcp.configured}
-                    label={a.mcp.configured ? '全局 MCP 已配置' : '全局 MCP 未配置'}
-                  />
-                  {active && (
+          {status?.agents.map((a) => {
+            const conn = mcpResults[a.displayName]
+            return (
+              <div
+                key={a.id}
+                className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-medium">{a.displayName}</div>
+                  <div className="flex gap-2 text-xs">
+                    <Badge ok={a.installed} label={a.installed ? '已安装' : '未检测到'} />
                     <Badge
-                      ok={a.rulesWritten}
-                      label={a.rulesWritten ? '规则已就绪' : '规则未写入'}
+                      ok={a.mcp.configured}
+                      label={a.mcp.configured ? '全局 MCP 已配置' : '全局 MCP 未配置'}
                     />
+                    {active && (
+                      <Badge
+                        ok={a.rulesWritten}
+                        label={a.rulesWritten ? '规则已就绪' : '规则未写入'}
+                      />
+                    )}
+                  </div>
+                </div>
+                <div className="mt-2 text-xs text-neutral-500">
+                  MCP 配置文件：{a.mcp.path}
+                  {a.mcp.detail && <div className="mt-1 text-amber-400">⚠ {a.mcp.detail}</div>}
+                  {conn && (
+                    <div
+                      className={`mt-1 ${
+                        conn.status === 'ok' ? 'text-emerald-400' : 'text-red-400'
+                      }`}
+                    >
+                      {conn.status === 'ok' ? '✓ ' : '✕ '}
+                      {conn.detail ?? conn.name}
+                    </div>
                   )}
                 </div>
+                <button
+                  disabled={!a.installed}
+                  onClick={async () => {
+                    try {
+                      await preview(
+                        `${a.displayName} 全局 MCP 配置`,
+                        await api.agents.planMcp(a.id, active?.id),
+                        'mcp',
+                        a.id
+                      )
+                    } catch (e) {
+                      setMessage(String(e))
+                    }
+                  }}
+                  className="mt-3 rounded bg-neutral-800 px-3 py-1.5 text-xs hover:bg-neutral-700 disabled:opacity-40"
+                >
+                  配置 / 更新 {a.displayName} 全局 MCP
+                </button>
               </div>
-              <div className="mt-2 text-xs text-neutral-500">
-                MCP 配置文件：{a.mcp.path}
-                {a.mcp.detail && <div className="mt-1 text-amber-400">⚠ {a.mcp.detail}</div>}
-              </div>
-              <button
-                disabled={!a.installed}
-                onClick={async () => {
-                  try {
-                    await preview(
-                      `${a.displayName} 全局 MCP 配置`,
-                      await api.agents.planMcp(a.id, active?.id),
-                      'mcp',
-                      a.id
-                    )
-                  } catch (e) {
-                    setMessage(String(e))
-                  }
-                }}
-                className="mt-3 rounded bg-neutral-800 px-3 py-1.5 text-xs hover:bg-neutral-700 disabled:opacity-40"
-              >
-                配置 / 更新 {a.displayName} 全局 MCP
-              </button>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </div>
 

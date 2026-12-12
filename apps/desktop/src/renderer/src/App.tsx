@@ -1,34 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ProjectRow } from '@cross-agent-sync/core'
 import { api } from './lib/api'
-import DashboardPage from './pages/DashboardPage'
-import ProjectsPage from './pages/ProjectsPage'
-import ContextPage from './pages/ContextPage'
-import TasksPage from './pages/TasksPage'
+import WorkspacePage, { type WorkspaceTab } from './pages/WorkspacePage'
 import AgentsPage from './pages/AgentsPage'
 import ConversationsPage from './pages/ConversationsPage'
-import FilesPage from './pages/FilesPage'
 import SettingsPage from './pages/SettingsPage'
 import OnboardingWizard from './components/OnboardingWizard'
 
-type Page =
-  'dashboard' | 'projects' | 'context' | 'tasks' | 'agents' | 'conversations' | 'files' | 'settings'
+type Page = 'conversations' | 'workspace' | 'agents' | 'settings'
 
-const NAV: Array<{ id: Page; label: string; icon: string }> = [
-  { id: 'dashboard', label: '仪表盘', icon: '⌂' },
-  { id: 'projects', label: '项目', icon: '▤' },
-  { id: 'context', label: '上下文', icon: '✎' },
-  { id: 'tasks', label: '任务', icon: '☑' },
-  { id: 'agents', label: 'Agent 接入', icon: '⚡' },
+const PRIMARY_NAV: Array<{ id: Page; label: string; icon: string }> = [
   { id: 'conversations', label: '会话', icon: '💬' },
-  { id: 'files', label: '文件', icon: 'Δ' },
-  { id: 'settings', label: '设置', icon: '⚙' }
+  { id: 'workspace', label: '项目记忆', icon: '📂' },
+  { id: 'agents', label: 'Agent 接入', icon: '⚡' }
 ]
 
 const ACTIVE_PROJECT_KEY = 'cas.activeProject'
 
 export default function App(): React.ReactElement {
-  const [page, setPage] = useState<Page>('dashboard')
+  const [page, setPage] = useState<Page>('conversations')
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('overview')
   const [projects, setProjects] = useState<ProjectRow[]>([])
   const [activeId, setActiveId] = useState<string | null>(() =>
     localStorage.getItem(ACTIVE_PROJECT_KEY)
@@ -93,7 +84,7 @@ export default function App(): React.ReactElement {
         onDone={() => {
           localStorage.setItem('cas.onboardingDone', '1')
           refreshProjects()
-          setPage('dashboard')
+          setPage('conversations')
         }}
       />
     )
@@ -107,7 +98,7 @@ export default function App(): React.ReactElement {
           <div className="mt-0.5 text-xs text-neutral-500">共享工作空间</div>
         </div>
         <nav className="flex-1 p-2">
-          {NAV.map((n) => (
+          {PRIMARY_NAV.map((n) => (
             <button
               key={n.id}
               onClick={() => setPage(n.id)}
@@ -122,16 +113,66 @@ export default function App(): React.ReactElement {
             </button>
           ))}
         </nav>
-        <div className="border-t border-neutral-800 px-4 py-3 text-xs text-neutral-500">
-          {active ? (
+        <div className="border-t border-neutral-800/80 px-2 pt-2">
+          <button
+            onClick={() => setPage('settings')}
+            className={`mb-2 flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm ${
+              page === 'settings'
+                ? 'bg-neutral-800 text-white'
+                : 'text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200'
+            }`}
+          >
+            <span className="w-4 text-center opacity-70">⚙</span>
+            设置
+          </button>
+        </div>
+        <div className="border-t border-neutral-800 px-3 py-3 text-xs text-neutral-500">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-medium text-neutral-400">当前项目</span>
+            <button
+              onClick={() => {
+                setWorkspaceTab('projects')
+                setPage('workspace')
+              }}
+              title="新建 / 管理项目"
+              className="rounded px-1.5 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+            >
+              ＋
+            </button>
+          </div>
+          {projects.length > 0 ? (
             <>
-              <div className="mb-1 font-medium text-neutral-300">{active.name}</div>
-              <div className="truncate" title={active.rootPath}>
-                {active.rootPath}
-              </div>
+              <select
+                aria-label="当前项目"
+                value={activeId ?? ''}
+                onChange={(e) => selectProject(e.target.value)}
+                className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-xs text-neutral-200 outline-none focus:border-neutral-500"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {active && (
+                <div
+                  className="mt-1.5 truncate text-[11px] text-neutral-500"
+                  title={active.rootPath}
+                >
+                  {active.rootPath}
+                </div>
+              )}
             </>
           ) : (
-            '未选择项目'
+            <button
+              onClick={() => {
+                setWorkspaceTab('projects')
+                setPage('workspace')
+              }}
+              className="w-full rounded border border-dashed border-neutral-700 px-2 py-1.5 text-left text-xs text-neutral-400 hover:border-neutral-500 hover:text-neutral-200"
+            >
+              ＋ 导入本地项目
+            </button>
           )}
         </div>
       </aside>
@@ -142,20 +183,20 @@ export default function App(): React.ReactElement {
             {error}
           </div>
         )}
-        {page === 'dashboard' && <DashboardPage active={active} projects={projects} go={setPage} />}
-        {page === 'projects' && (
-          <ProjectsPage
+        {page === 'conversations' && <ConversationsPage active={active} projects={projects} />}
+        {page === 'workspace' && (
+          <WorkspacePage
+            active={active}
             projects={projects}
             activeId={activeId}
+            tab={workspaceTab}
+            onTabChange={setWorkspaceTab}
             onChanged={refreshProjects}
             onSelect={selectProject}
+            goAgents={() => setPage('agents')}
           />
         )}
-        {page === 'context' && <ContextPage active={active} />}
-        {page === 'tasks' && <TasksPage active={active} />}
         {page === 'agents' && <AgentsPage active={active} />}
-        {page === 'conversations' && <ConversationsPage active={active} projects={projects} />}
-        {page === 'files' && <FilesPage active={active} />}
         {page === 'settings' && <SettingsPage />}
       </main>
     </div>
